@@ -54,7 +54,7 @@ pytest -q --cov=app
 backend/app/
   routers/       endpoints HTTP (/health, /api/v1/...)
   services/      lógica pura: ingestión, series, analítica, algoritmos
-  repositories/  acceso a datos (hoy CSV en memoria)
+  repositories/  acceso a datos (hoy Parquet en memoria)
   schemas/       modelos Pydantic de entrada/salida
 data/            dataset consolidado (Parquet) y su manifiesto
 backend/scripts/ ETL offline de los CSV crudos
