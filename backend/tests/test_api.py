@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -7,25 +8,30 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 from app.repositories.csv_repository import CsvRepository
 from app.routers.deps import get_repository
-from tests.conftest import FIXTURES, METRIC, TZ
+from tests.conftest import FIXTURES, METRIC, REFERENCE_CSV, TZ
 
 API = "/api/v1"
 START, END = "2026-02-06T10:59:40-05:00", "2026-02-06T12:00:00-05:00"
 
 
+def client_for(path: Path) -> Iterator[TestClient]:
+    """App con el repositorio sustituido por un CSV concreto (inyección por Depends)."""
+    app = create_app()
+    repo = CsvRepository(path, TZ)
+    app.dependency_overrides[get_repository] = lambda: repo
+    with TestClient(app) as c:
+        yield c
+
+
 @pytest.fixture(scope="module")
 def client() -> Iterator[TestClient]:
-    with TestClient(create_app()) as c:
-        yield c
+    # Los valores de referencia salen de la ventana original de 1 h, no del dataset completo.
+    yield from client_for(REFERENCE_CSV)
 
 
 @pytest.fixture
 def two_metrics_client() -> Iterator[TestClient]:
-    app = create_app()
-    repo = CsvRepository(FIXTURES / "two_metrics.csv", TZ)
-    app.dependency_overrides[get_repository] = lambda: repo
-    with TestClient(app) as c:
-        yield c
+    yield from client_for(FIXTURES / "two_metrics.csv")
 
 
 def assert_error(response: Any, status: int, code: str) -> dict[str, Any]:

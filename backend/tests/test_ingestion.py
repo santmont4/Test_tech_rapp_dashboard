@@ -3,7 +3,6 @@ import logging
 import pandas as pd
 import pytest
 
-from app.config import DEFAULT_DATA_PATH
 from app.services.ingestion import (
     DataValidationError,
     infer_step_seconds,
@@ -11,7 +10,7 @@ from app.services.ingestion import (
     parse_header_timestamp,
     validate_long,
 )
-from tests.conftest import FIXTURES, METRIC, TZ
+from tests.conftest import FIXTURES, METRIC, REFERENCE_CSV, TZ
 
 
 def ts(text: str) -> pd.Timestamp:
@@ -45,7 +44,7 @@ class TestParseHeaderTimestamp:
 
 class TestLoadWideCsv:
     def test_real_file_to_long_format(self) -> None:
-        df = load_wide_csv(DEFAULT_DATA_PATH, TZ)
+        df = load_wide_csv(REFERENCE_CSV, TZ)
         assert list(df.columns) == ["timestamp", "metric", "value"]
         assert len(df) == 363
         assert df["metric"].unique().tolist() == [METRIC]
@@ -86,7 +85,7 @@ class TestLoadWideCsv:
 
 class TestValidateLong:
     def test_real_file_is_valid(self) -> None:
-        validate_long(load_wide_csv(DEFAULT_DATA_PATH, TZ))
+        validate_long(load_wide_csv(REFERENCE_CSV, TZ))
 
     def test_duplicate_timestamps(self) -> None:
         df = load_wide_csv(FIXTURES / "duplicate_timestamps.csv", TZ)
@@ -105,5 +104,5 @@ class TestValidateLong:
 
 
 def test_infer_step_seconds() -> None:
-    df = load_wide_csv(DEFAULT_DATA_PATH, TZ)
+    df = load_wide_csv(REFERENCE_CSV, TZ)
     assert infer_step_seconds(df.set_index("timestamp")["value"]) == 10
