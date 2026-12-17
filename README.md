@@ -1,8 +1,8 @@
 # Disponibilidad de tiendas: dashboard y chatbot
 
 Prueba técnica para Rappi: visualización de la disponibilidad histórica de tiendas y un chatbot
-que responde preguntas sobre esos datos. Hoy está listo el **backend** (FastAPI): ingestión
-del CSV, analítica, algoritmos y API REST. El frontend y el chat vienen en fases siguientes.
+que responde preguntas sobre esos datos. Hoy está listo el **backend** (FastAPI): ingestión,
+analítica, algoritmos, API REST y un chatbot por reglas. El frontend viene en la fase siguiente.
 
 ## Correr el backend
 
@@ -30,6 +30,23 @@ curl "http://localhost:8000/api/v1/daily-profile"    # días superpuestos por ho
 curl -X POST "http://localhost:8000/api/v1/compare/days" \
   -H "Content-Type: application/json" -d '{"day_a":"2026-02-03","day_b":"2026-02-10"}'
 ```
+
+## Chatbot
+
+`POST /api/v1/chat` responde en español preguntas sobre los datos: resumen, mayor caída o
+subida, momentos inusuales, tendencia, cambios de ritmo, comparar días, huecos, mejor y peor
+día u hora, y qué datos hay. Funciona **por reglas**, sin IA ni claves: cada número de la
+respuesta sale de un servicio de análisis y viene en `data`, con el servicio en `source`.
+
+```bash
+curl -X POST "http://localhost:8000/api/v1/chat" -H "Content-Type: application/json" \
+  -d '{"message":"¿Hubo algo inusual el 10 de febrero?"}'
+```
+
+`from` y `to` (opcionales) son el rango visible del dashboard. Un rango en el mensaje tiene
+prioridad y, sin ninguno, se usa el último día completo. Límite: 20 preguntas por minuto por
+IP y 500 caracteres por mensaje (configurable, ver `backend/.env.example`). Decisiones y
+limitaciones en `docs/decisions.md` (35–40).
 
 ## Datos
 

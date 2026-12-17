@@ -180,3 +180,85 @@ a un servicio. Módulos nuevos: `services/multiday.py` (curva diaria y día vs. 
       tienen **ambos** días, porque una madrugada sin datos en uno solo sesgaría la media. Por
       ejemplo, el 1-feb arranca a las 06:11 y el 8-feb no: sin alinear, −9,3 %; alineado,
       −6,5 %. Si las franjas no coinciden, se avisa en `warnings`.
+
+## Chatbot por reglas (sesión 5, `feat/rule-chatbot`)
+
+35. **Chatbot por reglas, no LLM** (decidido por Tago). `POST /api/v1/chat` entiende la pregunta
+    con reglas (`services/chat_nlu.py`) y responde llamando a los servicios existentes
+    (`services/chatbot.py`). Por qué:
+    - **Determinista y testeable**: la misma pregunta da siempre la misma intención, el mismo
+      rango y el mismo texto. Hay una tabla de 53 preguntas con su intención esperada.
+    - **Sin costo, sin claves y sin APIs externas**: no hay secretos que gestionar ni llamadas
+      que puedan fallar o costar dinero.
+    - **No puede inventar números**: el módulo no calcula ninguna cifra. Cada número del texto
+      sale de un servicio y queda en `data`, con el servicio en `source`. Un test lo verifica:
+      extrae todos los números de las respuestas y exige que estén en `data`.
+    - **Auditable**: cada respuesta dice qué rango usó y de dónde salen sus números, y el log
+      registra la intención y los puntajes.
+    - Reemplaza el plan anterior de Fase 3 (LLM con tool calling). Los servicios siguen siendo
+      funciones puras, así que un LLM podría usarlos más adelante como herramientas.
+36. **Cómo entiende el texto.**
+    - Normaliza el mensaje: minúsculas, sin tildes y sin signos.
+    - Cada intención tiene palabras clave y sinónimos. Una frase de varias palabras suma 2 y
+      cada palabra del mensaje que coincide suma 1, una sola vez. Las palabras fuera de alcance
+      (ventas, ciudad, pedidos…) se multiplican por 3 para ganarle a todo lo demás.
+    - **Errores leves**: `difflib.SequenceMatcher` con un parecido de 0,85 o más, solo entre
+      palabras de 5 letras o más. Una palabra que ya es clave exacta de otra intención no se
+      compara "a ojo": así "caída" no se confunde con "calidad" ni "cada" con "caída".
+    - **Empate** entre dos intenciones: pide aclarar con botones. **Ninguna coincidencia**:
+      dice "No estoy seguro de haber entendido" y muestra botones. Un saludo no compite con una
+      pregunta real.
+37. **Entidades y rango.**
+    - **Fechas**: «10 de febrero», «10 feb 2026», «10/02», «2026-02-10» y «el día 9». También
+      «el 3 y el 10 de febrero», que son dos días para comparar, y «del 3 al 5» o «entre el 3 y
+      el 5», que son un rango.
+    - **Fechas relativas**: como los datos son históricos, «hoy» es el último día con datos,
+      «ayer» el anterior, y «el domingo» el domingo más reciente con datos. La respuesta lo
+      aclara en una nota.
+    - **Horas**: «a las 3 pm», «a las 15:30», «a las 10 de la noche», «entre 15:20 y 16:35» y
+      «de 3 a 5 pm». Una sola hora se toma como una ventana de 1 h.
+    - **Prioridad del rango**: el del mensaje, luego el visible en el dashboard y, si no hay
+      ninguno, el último día completo (igual que `/analysis/*`). Todo va en hora de Bogotá.
+      Cada respuesta con números termina con «Rango usado (…): de … a …».
+38. **Respuestas honestas.**
+    - Si el rango tiene huecos, la respuesta lo dice (cuántos, de madrugada y cortos) y aclara
+      que no se rellenan.
+    - La tendencia siempre se marca como orientativa.
+    - Las anomalías combinan `seasonal_anomalies` (contra la misma hora en otros días) y
+      `detect_anomalies` (saltos bruscos). Se agrupan en episodios de tramos seguidos y se
+      describe el más largo. Así, en el 10-feb sale la caída de la tarde y no el borde de
+      medianoche, aunque ese borde tenga el z más alto. La respuesta advierte que inusual no
+      es lo mismo que un problema y que la referencia mezcla días de semana y fines de semana.
+    - Sobre los huecos, la causa **no se conoce** y así se dice.
+    - La métrica se describe "por su nombre", aclarando que su definición exacta no está
+      confirmada.
+    - **Mejor y peor día**: se elige por el promedio (`compute_summary` de cada día). Se dejan
+      fuera los días cuyos datos no llegan a las 23:00 (el 11-feb). Con un rango de un solo
+      día, se usa todo el dataset y se dice.
+    - **Fuera de alcance**: el dataset solo tiene el total de tiendas visibles, sin tienda,
+      ciudad, vertical, ventas ni pedidos.
+39. **Seguridad y trazabilidad (RNF6 y RNF8).**
+    - **Rate limit en memoria por IP** con ventana deslizante. Se configura con
+      `CHAT_RATE_LIMIT` (por defecto 20) y `CHAT_RATE_WINDOW_SECONDS` (60). Al pasarse responde
+      429 `RATE_LIMITED`, con un mensaje claro y el encabezado `Retry-After`.
+      - Es por proceso: con varias réplicas habría que pasarlo a Redis (anotado como `shortcut`).
+      - La IP es `request.client.host`. Detrás de un proxy hay que arrancar uvicorn con
+        `--proxy-headers`; no se confía en `X-Forwarded-For` a mano, porque se podría falsificar
+        para saltarse el límite.
+    - **Largo del mensaje**: `CHAT_MAX_MESSAGE_CHARS` (500) se valida en el router y da 422
+      con un mensaje amable. El esquema tiene además un tope fijo de 5.000 caracteres.
+    - **Validación con Pydantic** (`ChatRequest`).
+    - **Errores esperados** (por ejemplo, un rango sin datos): se responden con amabilidad
+      (`found: false`, con el rango disponible) y se registran como `warning`. Los errores
+      inesperados pasan al manejador global, que los registra y devuelve `INTERNAL_ERROR`.
+    - **Log**: registra la intención, los puntajes y el largo del mensaje. No guarda el texto,
+      porque podría contener datos personales.
+40. **Limitaciones.**
+    - Solo entiende su lista de intenciones. No razona libremente, no encadena preguntas ni
+      recuerda la conversación.
+    - Varias preguntas en un mensaje dan un empate (pide aclarar) o la intención con más
+      puntaje.
+    - Fechas: no entiende «la semana pasada» ni «el domingo anterior». Una hora aplicada a un
+      rango de varios días se ignora.
+    - «las 3» se lee como hora aun cuando son «las 3 mayores caídas».
+    - Los sinónimos son una lista fija: lo que no esté ahí no se reconoce.
