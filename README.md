@@ -25,6 +25,10 @@ curl "http://localhost:8000/api/v1/summary"
 curl "http://localhost:8000/api/v1/series?granularity=1min"
 curl -X POST "http://localhost:8000/api/v1/analysis/anomalies" \
   -H "Content-Type: application/json" -d '{"sensitivity":3.5}'
+curl "http://localhost:8000/api/v1/quality"          # huecos y cobertura por día
+curl "http://localhost:8000/api/v1/daily-profile"    # días superpuestos por hora
+curl -X POST "http://localhost:8000/api/v1/compare/days" \
+  -H "Content-Type: application/json" -d '{"day_a":"2026-02-03","day_b":"2026-02-10"}'
 ```
 
 ## Datos

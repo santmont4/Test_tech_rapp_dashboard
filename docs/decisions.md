@@ -114,3 +114,69 @@ Decisiones que el documento de la prueba no fijaba, o que conviene poder explica
       ni `1h` alcanza: anotado como `shortcut` en el código.
     - Cada resultado de algoritmo informa en `params` el `from`, `to` y `granularity` realmente
       usados, para que la UI muestre qué se analizó.
+
+## Análisis multi-día (sesión 4, `feat/multi-day-analysis`)
+
+Todo se apoya en los servicios que ya existían (`coarsen`, `resample_series`, `detect_gaps`,
+`split_deltas`, `compare_periods`, `_check_params`). Los endpoints solo cargan la serie y llaman
+a un servicio. Módulos nuevos: `services/multiday.py` (curva diaria y día vs. día),
+`services/quality.py` (calidad de datos) y el algoritmo `seasonal_anomalies` en
+`services/algorithms.py`.
+
+31. **Curva diaria** (`GET /api/v1/daily-profile`). Cada día se agrupa por su fecha local y cada
+    punto lleva `second_of_day` (segundos desde la medianoche), el eje X común para superponer
+    los días.
+    - Granularidad automática: la pedida es la mínima y `coarsen` la sube hasta que el **total**
+      de puntos de todos los días quepa en 1.000. Para eso se agregó `15min` a las
+      granularidades: los 11 días a 10 min dan ~1.070 puntos y a 30 min la curva queda muy
+      gruesa. A 15 min son 765. Efecto colateral: `/analysis/*` sobre todo el rango pasa de
+      `30min` a `15min`.
+    - Huecos: se calculan sobre los datos crudos y cada día lista los que lo tocan. No se
+      insertan nulls (mismo criterio que `/series`); la UI corta la línea con esa lista.
+    - Limitación: supone días de 24 h (Bogotá no tiene horario de verano). Está anotado como
+      `shortcut` en el código.
+32. **Anomalías contra el mismo horario** (`POST /api/v1/analysis/seasonal-anomalies`, en el
+    catálogo como "Inusual para su horario").
+    - Cada punto del rango (por defecto, el último día completo, como los demás algoritmos) se
+      compara con la misma franja horaria de los **otros** días. El propio día no se usa como
+      referencia: una caída larga se diluiría en su propia mediana.
+    - Se trabaja sobre niveles, no sobre variaciones. La serie es muy estacional (13 mil
+      tiendas a las 6 h, ~6 M a las 15 h), así que comparar niveles por horario es lo que
+      responde "¿esto es normal a esta hora?". Al no usar variaciones, no cruza huecos.
+    - Lo esperado es la **mediana** de la franja. La escala es la mediana de |día − mediana de
+      los demás días| (dejando fuera cada día), medida en la franja y sus 2 vecinas a cada lado.
+      Por qué: con ~10 días, la MAD de una sola franja es muy inestable. Además, medirla contra
+      la mediana que incluye al propio día la subestima (el día mediano aporta un 0), y un test
+      sintético con ruido puro daba falsos positivos. Con la versión que deja fuera cada día,
+      ese test da cero.
+    - Umbral: |z| > `sensitivity` (por defecto 3,5, el mismo criterio que "Momentos
+      inusuales"). La respuesta trae la banda `lower`/`upper` de cada punto para dibujarla.
+    - Días de referencia: se informa `reference_days` (días distintos usados) y, por punto,
+      `n_reference_days`. Una franja con **menos de 3** días no se puntúa (`score: null`, se
+      cuenta en `unscored_points`). Con **menos de 5** días en total, `warning` lo dice.
+    - Limitaciones: mezcla días de semana y fines de semana (los domingos tienen ~15–20 %
+      menos tiendas a la misma hora). Esto agranda la escala y le resta sensibilidad: la caída
+      real del 10-feb (−68 %) da z ≈ −4, no −20. Con más semanas de datos convendría comparar
+      solo contra el mismo día de la semana.
+33. **Indicador de calidad de datos** (`GET /api/v1/quality`, `DataQualityReport`). Es un solo
+    objeto para el rango y para cada día: `n_points`, `coverage_pct`, `n_gaps`,
+    `n_night_gaps`, `n_short_gaps`, `gap_seconds` y `excluded_changes`, más la lista de huecos
+    con su tipo y la variación excluida.
+    - Hueco **nocturno**: dura 1 h o más y toca la franja 00:00–06:00. Todo lo demás es
+      **corto**. Con esta regla, el hueco de 59,7 min a las 19:00 del 8-feb es corto. Es la
+      opción más simple que separa "el monitor no corre de madrugada" de "el monitor falló".
+    - **Cobertura** = puntos × paso / duración del periodo, con tope de 100 %. El periodo es
+      el rango pedido; sin rango, va del primer punto al último. Un día del periodo sin ningún
+      punto aparece con 0 %. Cada hueco se cuenta en el día en que empieza.
+    - `excluded_changes` coincide con `n_gaps`: en la serie cruda cada hueco excluye
+      exactamente una variación (`split_deltas`). Se informa aparte porque responde otra
+      pregunta ("¿cuántas variaciones no entraron en los cálculos?").
+34. **Comparativas sobre los mismos servicios.**
+    - Periodo A vs. B (`POST /compare`): `Comparison` suma `data_quality_a`/`data_quality_b`
+      (el mismo `QualityStats`) y `warnings`. Se avisa si las coberturas difieren en más de 10
+      puntos porcentuales. El cambio es aditivo: no se quitó ningún campo.
+    - Día vs. día (`POST /api/v1/compare/days`): `comparison` es `compare_periods` sobre los
+      dos días completos. `aligned` compara solo las franjas horarias (5 min por defecto) que
+      tienen **ambos** días, porque una madrugada sin datos en uno solo sesgaría la media. Por
+      ejemplo, el 1-feb arranca a las 06:11 y el 8-feb no: sin alinear, −9,3 %; alineado,
+      −6,5 %. Si las franjas no coinciden, se avisa en `warnings`.
