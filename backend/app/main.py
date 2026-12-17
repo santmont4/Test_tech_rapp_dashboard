@@ -7,8 +7,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import __version__
 from app.config import get_settings
 from app.errors import register_error_handlers
+from app.rate_limit import RateLimiter
 from app.repositories import build_repository
-from app.routers import analysis, analytics, days, health, series
+from app.routers import analysis, analytics, chat, days, health, series
 
 
 @asynccontextmanager
@@ -33,8 +34,11 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     register_error_handlers(app)
+    app.state.chat_limiter = RateLimiter(
+        settings.chat_rate_limit, settings.chat_rate_window_seconds
+    )
     app.include_router(health.router)
-    for module in (series, analytics, days, analysis):
+    for module in (series, analytics, days, analysis, chat):
         app.include_router(module.router, prefix="/api/v1")
     return app
 
