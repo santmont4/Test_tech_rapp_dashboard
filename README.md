@@ -4,6 +4,7 @@ Prueba técnica para Rappi: visualización de la disponibilidad histórica de ti
 que responde preguntas sobre esos datos. Hoy está listo el **backend** (FastAPI): ingestión,
 analítica, algoritmos, API REST, un chatbot por reglas y el **panel web** (React + ECharts).
 
+LINK DE VERCEL DESPLEGADO: https://test-tech-rapp-dashboard-backend.vercel.app/
 ## Correr el backend
 
 Requiere Python 3.12 o superior (el despliegue usa 3.12).
