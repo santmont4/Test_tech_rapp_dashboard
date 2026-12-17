@@ -88,7 +88,8 @@ ALGORITHM_CATALOG: list[AlgorithmInfo] = [
         what_it_does="Detecta cuándo la serie empieza a subir más rápido (aceleración) o más "
         "lento (desaceleración) de lo habitual.",
         when_to_use="Para ubicar cuándo empezó o terminó una racha de subida o de bajada.",
-        limitations="Avisa unos puntos después del cambio real, y cambios muy suaves pueden "
+        limitations="Avisa unos puntos después del cambio real y solo cuando cambia la "
+        "dirección: dos rachas de subida seguidas cuentan como una. Cambios muy suaves pueden "
         "pasar desapercibidos.",
         params=[
             AlgorithmParam(
@@ -260,13 +261,14 @@ def detect_changepoints(
     Qué detecta: cambios en el *ritmo* de variación, es decir, cuándo la serie empieza a
     subir más rápido o más lento que su ritmo típico (p. ej. inicio o fin de una racha de
     subida). Acumula cuánto se aleja cada variación de la típica (z robusto); si la suma pasa
-    `threshold_sigma`, avisa y reinicia.
+    `threshold_sigma`, reinicia el acumulador y, si la dirección cambió respecto al último
+    aviso, emite uno (un aviso por episodio: mientras siga la misma dirección no repite).
     "acceleration" = sube más rápido (o cae más lento) de lo habitual;
     "deceleration" = sube más lento o empieza a caer.
 
     Limitaciones: avisa unos puntos *después* del cambio real (necesita acumular evidencia);
     lo "habitual" es la mediana del mismo periodo, así que manda el régimen mayoritario; y
-    mientras dure un régimen distinto vuelve a avisar cada `min_gap_points` puntos.
+    dos episodios de la misma dirección separados por un tramo normal cuentan como uno.
     """
     _check_params(
         "changepoints",
@@ -285,8 +287,9 @@ def detect_changepoints(
             s_pos = max(0.0, s_pos + zi - drift_sigma)
             s_neg = max(0.0, s_neg - zi - drift_sigma)
             if s_pos > threshold_sigma or s_neg > threshold_sigma:
-                if i - last >= min_gap_points:
-                    direction = "acceleration" if s_pos > threshold_sigma else "deceleration"
+                direction = "acceleration" if s_pos > threshold_sigma else "deceleration"
+                is_new_episode = not changepoints or changepoints[-1].direction != direction
+                if is_new_episode and i - last >= min_gap_points:
                     changepoints.append(
                         Changepoint(timestamp=to_datetime(deltas.index[i]), direction=direction)
                     )

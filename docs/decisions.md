@@ -40,6 +40,11 @@ Decisiones que el documento de la prueba no fijaba, o que conviene poder explica
     `net_change` es la suma de sus variaciones.
 12. **CUSUM**: el z robusto usa la misma escala que las anomalías (`0,6745·(x−mediana)/MAD`),
     con la misma caída a desviación estándar. El timestamp es el del aviso, no el del cambio real.
+    **Un aviso por episodio** (decidido por Tago): tras cada alarma se reinicia el acumulador,
+    pero solo se emite un aviso si la dirección cambió respecto al último (aceleración ↔
+    desaceleración). Antes avisaba cada `min_gap_points` puntos mientras durara el régimen
+    (19 avisos en la ventana de referencia; ahora 8, alternados). Limitación: dos episodios de
+    la misma dirección separados por un tramo normal se reportan como uno.
 13. **Tendencia**: la banda es ±1,96 × desviación estándar de los residuos (`ddof=2`); no
     incluye la incertidumbre de la propia recta. Con menos de 3 puntos → 404 con mensaje claro.
 14. **`std` del resumen** con un solo punto → `null`. Todo porcentaje con denominador 0 → `null`.
