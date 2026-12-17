@@ -27,7 +27,8 @@ from app.services.multiday import second_of_day
 from app.services.series import Granularity, resample_series, split_deltas
 
 TREND_WARNING = (
-    "La ventana es muy corta (cerca de 1 hora); úsalo como orientación, no como pronóstico."
+    "Supone un ritmo constante y esta serie cambia mucho según la hora del día: úsalo como "
+    "orientación, no como pronóstico."
 )
 
 ALGORITHM_CATALOG: list[AlgorithmInfo] = [
@@ -74,8 +75,8 @@ ALGORITHM_CATALOG: list[AlgorithmInfo] = [
         what_it_does="Ajusta una línea recta a los datos para decir cuántas tiendas se suman o "
         "restan por minuto, y la prolonga un poco hacia adelante.",
         when_to_use="Para resumir si el periodo va en subida o en bajada y a qué ritmo.",
-        limitations="Supone que el ritmo es constante. Con cerca de una hora de datos es solo "
-        "orientativo, no un pronóstico.",
+        limitations="Supone que el ritmo es constante, y esta serie sube y baja mucho según la "
+        "hora del día: es solo orientativo, no un pronóstico.",
         params=[
             AlgorithmParam(
                 name="horizon_points",

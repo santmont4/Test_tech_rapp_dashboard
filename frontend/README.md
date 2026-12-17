@@ -1,1 +1,4 @@
-Frontend (React + Vite + TypeScript): se construye en la Fase 4.
+# Frontend
+
+Panel web (React + Vite + TypeScript + ECharts). Instrucciones en el README de la raíz,
+sección «Correr el frontend en local». Decisiones en `docs/decisions.md` (41–45).
