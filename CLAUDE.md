@@ -30,6 +30,11 @@ decisión en una presentación: preferir soluciones simples y explícitas.
 - El repositorio se crea en el `lifespan` (`app/main.py`) y se inyecta con
   `Depends(get_repository)` (`app/routers/deps.py`); en tests se sustituye con `dependency_overrides`.
 - Parámetros de algoritmos: fuente única `ALGORITHM_CATALOG` (`app/services/algorithms.py`).
+- **Huecos**: nunca se rellenan. Toda variación entre puntos se calcula con `split_deltas`
+  (`services/series.py`), que excluye las que cruzan un hueco y las devuelve en `quality`.
+- **Tamaño de respuesta**: ninguna respuesta pasa de `MAX_RESPONSE_POINTS` (1.000) puntos: LTTB en
+  `/series` y `/deltas`, `coarsen` (sube la granularidad) en `/analysis/*`. Los algoritmos, sin
+  rango, analizan el último día completo; los `params` del resultado dicen qué se usó.
 - Errores: `{"error": {"code", "message", "details"}}`; códigos `INVALID_RANGE`,
   `METRIC_NOT_FOUND`, `NO_DATA_IN_RANGE`, `INVALID_PARAMETER`, `INTERNAL_ERROR` (`app/errors.py`).
 

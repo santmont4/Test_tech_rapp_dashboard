@@ -82,3 +82,35 @@ Decisiones que el documento de la prueba no fijaba, o que conviene poder explica
     transitivas de ejecución resueltas por `uv pip compile` para Linux x86_64 + Python 3.12 (el
     destino de Railway). No incluye el extra `dev`.
 27. **Eliminado** `TimeRange` de `schemas/common.py`: no lo usaba nadie.
+
+## Huecos y tamaño de respuesta (sesión 3, `feat/gap-aware-analytics`)
+
+28. **Variaciones que cruzan un hueco se excluyen de todo cálculo de variación** (decidido por
+    Tago). Criterio: si entre dos puntos consecutivos pasan más de 1,5 × el paso típico (el mismo
+    criterio de hueco del ETL), su diferencia no es un cambio ocurrido en un paso, sino "último
+    antes − primero después" de una pausa del monitor. Sin esta regla, la mayor caída del dataset
+    era −1.134.935 a las 06:11:20 del 5-feb (el salto sobre la noche), y los huecos dominaban las
+    anomalías. Implementación única: `split_deltas` (`services/series.py`).
+    - Afecta: conteos de subidas/bajadas/planos del resumen, `interval_changes`/`top_changes`,
+      `/deltas`, anomalías (z robusto y agrupación en eventos: un hueco corta el evento) y CUSUM
+      (el acumulador se reinicia tras un hueco).
+    - No afecta: `abs_change`/`pct_change` del periodo (son primer vs. último valor, un nivel),
+      min/máx/media, la tendencia lineal y la media móvil (trabajan sobre niveles, no variaciones).
+    - **No se borran en silencio**: cada respuesta que usa variaciones trae
+      `quality: {excluded_intervals, excluded: [{start, end, duration_seconds, delta}]}`
+      (`Summary`, `/changes`, `/deltas`, anomalías y cambios de ritmo).
+    - En una serie re-muestreada el paso es la granularidad, así que los huecos menores que un
+      intervalo desaparecen solos al agrupar.
+29. **Rango por defecto de los algoritmos: el último día calendario completo** (zona de los
+    datos). Un día está completo si los datos llegan a su último paso (23:59:50 con paso 10 s).
+    Hoy es el 2026-02-10. Si no hay ningún día completo (p. ej. la ventana de 1 h de los tests),
+    se usa todo el rango. Solo aplica a `/analysis/*`; `/series`, `/summary` y `/changes` siguen
+    usando todo el rango por defecto.
+30. **Tope de ~1.000 puntos por respuesta** (`MAX_RESPONSE_POINTS`).
+    - `/series` y `/deltas`: LTTB con `max_points` entre 10 y **1.000** (antes 2.000).
+    - `/analysis/*`: si la serie a la granularidad pedida supera 1.000 puntos, se sube a la
+      siguiente granularidad (`coarsen`). Se agregaron `30min` y `1h` a las granularidades para
+      cubrir el dataset completo (11 días a 10 min serían ~1.600 puntos). Más allá de ~41 días
+      ni `1h` alcanza: anotado como `shortcut` en el código.
+    - Cada resultado de algoritmo informa en `params` el `from`, `to` y `granularity` realmente
+      usados, para que la UI muestre qué se analizó.
