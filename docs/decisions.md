@@ -262,3 +262,62 @@ a un servicio. Módulos nuevos: `services/multiday.py` (curva diaria y día vs. 
       rango de varios días se ignora.
     - «las 3» se lee como hora aun cuando son «las 3 mayores caídas».
     - Los sinónimos son una lista fija: lo que no esté ahí no se reconoce.
+
+## Frontend (sesión 6, `feat/frontend`)
+
+41. **Stack: React + Vite + TypeScript + ECharts, sin más librerías de runtime.** Solo hay 3
+    dependencias de producción: `react`, `react-dom` y `echarts`.
+    - **ECharts** (pedido para esta fase) en lugar de Recharts, que era el plan anterior. Trae
+      de fábrica el zoom (`dataZoom`), el área con degradado, la exportación a imagen
+      (`saveAsImage`), las franjas para los huecos (`markArea`) y las líneas de los cambios de
+      ritmo (`markLine`). Se importan solo los módulos que se usan (`echarts/core`): unos
+      290 KB con gzip, la mayor parte del bundle.
+    - **Sin Tailwind, shadcn/ui ni TanStack Query.** Los tokens de `docs/design.md` caben en
+      un CSS de unas 250 líneas. Para pedir datos basta un hook de unas 30 líneas (`useApi`),
+      que cancela el pedido anterior con `AbortController`. No hace falta caché: cada vista
+      pide lo suyo y la API responde rápido.
+    - **Sin router**: las secciones cambian con el estado de la app. Es un panel de una sola
+      pantalla.
+    - **Para desarrollar**: Vite, TypeScript estricto, ESLint (con `typescript-eslint` y
+      `react-hooks`) y Vitest.
+42. **El frontend no calcula estadísticas.** Cada número sale de la API. El frontend solo da
+    formato (miles con punto, % con coma, hora de Bogotá), ordena la tabla de mayores cambios,
+    colorea las barras según su signo y corta las líneas en los huecos (`withGapBreaks`). Para
+    cortar, inserta un null entre dos puntos cuando un hueco de la API cubre al menos la mitad
+    de ese tramo: así no inventa valores y funciona también con datos re-muestreados o
+    reducidos con LTTB.
+43. **Rango global compartido.**
+    - La barra de filtros (rango y granularidad) define un solo rango que usan todas las
+      pantallas y que el chat envía con cada pregunta (`from` y `to`).
+    - Rangos predefinidos: último día completo (por defecto, igual que los algoritmos),
+      últimas 24 h, un día, todo y personalizado. Se calculan a partir de `/metrics`.
+    - Al hacer zoom en el gráfico, el botón «Usar el zoom como rango» lo convierte en el rango
+      global. Es un botón y no algo automático para no disparar pedidos con cada movimiento
+      del zoom.
+    - Las fechas viajan sin offset y la API las interpreta en hora de Bogotá. Al mostrarlas se
+      convierten con UTC−5 fijo (Bogotá no tiene horario de verano), sin depender de la zona
+      del navegador.
+44. **URL de la API**: `VITE_API_URL` al compilar. En desarrollo va vacía y el proxy de Vite
+    manda `/api` y `/health` al backend local (`VITE_PROXY_TARGET`, por defecto
+    `http://localhost:8000`), así que no hace falta CORS. En producción, el backend debe
+    incluir el dominio del frontend en `CORS_ORIGINS`; hay tests de que solo esos orígenes
+    reciben las cabeceras CORS.
+45. **Accesibilidad, estados y limitaciones visibles.**
+    - Contraste AA con los tokens de `design.md`, y el color nunca es la única señal: las
+      variaciones llevan flecha y signo.
+    - Foco visible, `aria-label` en gráficos y botones de solo ícono, tablas con `aria-sort`,
+      y `prefers-reduced-motion` respetado.
+    - Cada bloque tiene estado de carga, de error (con el `message` en español de la API) y de
+      vacío.
+    - Un aviso arriba recuerda los huecos de madrugada, que la definición de la métrica no
+      está confirmada y que no hay detalle por tienda.
+    - Chat: los 429 se muestran como «Vas muy rápido: …» con el tiempo de espera, y los «no
+      sé» con borde punteado.
+    - **Limitaciones**:
+      - La vista móvil (menú superpuesto y KPIs en 2 × 2) está hecha con CSS, pero no se
+        probó en un dispositivo real.
+      - En la curva diaria, los puntos sueltos antes del corte nocturno (00:00–00:06) quedan
+        aislados entre huecos y no se ven como línea.
+      - No hay pruebas de componentes, solo de formato y del cliente de la API.
+    - De paso se corrigió en el backend el aviso de la tendencia, que aún decía «ventana de
+      cerca de 1 hora» (venía de cuando solo existía la ventana de referencia).

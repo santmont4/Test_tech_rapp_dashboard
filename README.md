@@ -2,7 +2,7 @@
 
 Prueba técnica para Rappi: visualización de la disponibilidad histórica de tiendas y un chatbot
 que responde preguntas sobre esos datos. Hoy está listo el **backend** (FastAPI): ingestión,
-analítica, algoritmos, API REST y un chatbot por reglas. El frontend viene en la fase siguiente.
+analítica, algoritmos, API REST, un chatbot por reglas y el **panel web** (React + ECharts).
 
 ## Correr el backend
 
@@ -61,6 +61,30 @@ python backend/scripts/build_dataset.py --input data/raw --output data/availabil
 El resumen del proceso (archivos, duplicados, conflictos y huecos) queda en
 `data/availability.manifest.json`.
 
+## Correr el frontend en local
+
+Requiere Node 22 (o 20.19+) y el backend corriendo en `http://localhost:8000` (sección
+anterior).
+
+```bash
+cd frontend
+npm ci
+npm run dev        # http://localhost:5173
+```
+
+En desarrollo, Vite redirige `/api` al backend (sin CORS). Para apuntar a otra API, copia
+`frontend/.env.example` a `frontend/.env` y define `VITE_PROXY_TARGET` (en desarrollo) o
+`VITE_API_URL` (al compilar para producción). En producción, el backend debe permitir el dominio
+del frontend en `CORS_ORIGINS` (lista JSON).
+
+```bash
+npm run lint && npm run typecheck && npm test && npm run build   # lo mismo que corre el CI
+```
+
+El panel tiene cuatro secciones: Visión general (KPIs, gráfico con zoom y calidad de datos),
+Variaciones, Comparativas (A vs. B, día vs. día y curva diaria) y Algoritmos. Además, un chat
+flotante usa el rango visible. Se puede exportar a CSV y PNG.
+
 ## Tests y lint
 
 ```bash
@@ -80,7 +104,7 @@ backend/app/
 data/            dataset consolidado (Parquet) y su manifiesto
 backend/scripts/ ETL offline de los CSV crudos
 docs/            decisiones de diseño
-frontend/        (Fase 4)
+frontend/        panel React + Vite + ECharts
 ```
 
 Contexto completo para desarrollo en `CLAUDE.md`; decisiones en `docs/decisions.md`.
