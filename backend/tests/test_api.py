@@ -1,0 +1,209 @@
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+from app.repositories.csv_repository import CsvRepository
+from app.routers.deps import get_repository
+from tests.conftest import FIXTURES, METRIC, TZ
+
+API = "/api/v1"
+START, END = "2026-02-06T10:59:40-05:00", "2026-02-06T12:00:00-05:00"
+
+
+@pytest.fixture(scope="module")
+def client() -> Iterator[TestClient]:
+    with TestClient(create_app()) as c:
+        yield c
+
+
+@pytest.fixture
+def two_metrics_client() -> Iterator[TestClient]:
+    app = create_app()
+    repo = CsvRepository(FIXTURES / "two_metrics.csv", TZ)
+    app.dependency_overrides[get_repository] = lambda: repo
+    with TestClient(app) as c:
+        yield c
+
+
+def assert_error(response: Any, status: int, code: str) -> dict[str, Any]:
+    assert response.status_code == status, response.text
+    error = response.json()["error"]
+    assert error["code"] == code and error["message"]
+    assert isinstance(error["details"], dict)
+    return error
+
+
+class TestMeta:
+    def test_health(self, client: TestClient) -> None:
+        body = client.get("/health").json()
+        assert body == {
+            "status": "ok",
+            "data_loaded": True,
+            "metrics": [METRIC],
+            "n_points": 363,
+            "version": "0.1.0",
+        }
+
+    def test_metrics(self, client: TestClient) -> None:
+        (m,) = client.get(f"{API}/metrics").json()["metrics"]
+        assert m == {
+            "name": METRIC,
+            "start": START,
+            "end": END,
+            "n_points": 363,
+            "step_seconds": 10,
+        }
+
+    def test_docs_available(self, client: TestClient) -> None:
+        assert client.get("/docs").status_code == 200
+
+
+class TestSeries:
+    def test_full_range_default(self, client: TestClient) -> None:
+        body = client.get(f"{API}/series").json()
+        assert body["metric"] == METRIC and body["granularity"] == "10s"
+        assert body["from"] == START and body["to"] == END
+        assert body["n_original"] == 363 and body["n_returned"] == 363
+        assert body["downsampled"] is False
+        assert body["points"][0] == {"t": START, "v": 2749152}
+
+    def test_granularity_1min(self, client: TestClient) -> None:
+        body = client.get(f"{API}/series", params={"granularity": "1min"}).json()
+        assert body["n_original"] == 62
+        assert body["points"][-1] == {"t": END, "v": 3487039}
+
+    def test_downsampled(self, client: TestClient) -> None:
+        body = client.get(f"{API}/series", params={"max_points": 50}).json()
+        assert body["downsampled"] is True and body["n_returned"] == 50
+        assert body["points"][0]["t"] == START and body["points"][-1]["t"] == END
+
+    def test_naive_dates_use_bogota_and_offsets_are_converted(self, client: TestClient) -> None:
+        naive = client.get(
+            f"{API}/series", params={"from": "2026-02-06T11:00:00", "to": "2026-02-06T11:01:00"}
+        )
+        utc = client.get(
+            f"{API}/series", params={"from": "2026-02-06T16:00:00Z", "to": "2026-02-06T16:01:00Z"}
+        )
+        assert naive.json()["points"] == utc.json()["points"]
+        assert naive.json()["from"] == "2026-02-06T11:00:00-05:00"
+        assert naive.json()["n_original"] == 7
+
+    def test_partial_range_is_clipped(self, client: TestClient) -> None:
+        body = client.get(
+            f"{API}/series", params={"from": "2026-02-06T08:00:00", "to": "2026-02-06T11:00:00"}
+        ).json()
+        assert body["from"] == START and body["to"] == "2026-02-06T11:00:00-05:00"
+
+    def test_deltas(self, client: TestClient) -> None:
+        body = client.get(f"{API}/deltas").json()
+        assert body["n_original"] == 362
+        assert min(p["v"] for p in body["points"]) == -10604
+
+
+class TestAnalytics:
+    def test_summary(self, client: TestClient) -> None:
+        body = client.get(f"{API}/summary").json()
+        assert body["n_points"] == 363 and body["abs_change"] == 737887
+        assert body["max_at"] == "2026-02-06T11:56:30-05:00"
+        assert body["pct_change"] == pytest.approx(26.84, abs=0.01)
+
+    def test_changes_down(self, client: TestClient) -> None:
+        body = client.get(f"{API}/changes", params={"top": 1, "direction": "down"}).json()
+        assert body["granularity"] == "10s"
+        assert body["items"][0]["delta"] == -10604
+        assert body["items"][0]["timestamp"] == "2026-02-06T11:56:40-05:00"
+
+    def test_compare(self, client: TestClient) -> None:
+        payload = {
+            "a": {"from": "2026-02-06T11:00:00", "to": "2026-02-06T11:29:50"},
+            "b": {"from": "2026-02-06T11:30:00", "to": "2026-02-06T12:00:00"},
+        }
+        body = client.post(f"{API}/compare", json=payload).json()
+        assert body["a"]["n_points"] == 180 and body["b"]["n_points"] == 181
+        assert body["mean_diff"] == pytest.approx(body["b"]["mean"] - body["a"]["mean"])
+
+
+class TestAnalysis:
+    def test_catalog(self, client: TestClient) -> None:
+        ids = [a["id"] for a in client.get(f"{API}/analysis/catalog").json()]
+        assert ids == ["moving-average", "anomalies", "trend", "changepoints"]
+
+    def test_anomalies_include_real_drop(self, client: TestClient) -> None:
+        body = client.post(f"{API}/analysis/anomalies", json={"sensitivity": 3.5}).json()
+        assert body["algorithm"] == "anomalies" and body["headline"]
+        times = [a["timestamp"] for a in body["anomalies"]]
+        assert "2026-02-06T11:56:40-05:00" in times
+
+    @pytest.mark.parametrize(
+        ("path", "payload", "field"),
+        [
+            ("moving-average", {"window_points": 6, "granularity": "1min"}, "points"),
+            ("trend", {"horizon_points": 5}, "forecast"),
+            ("changepoints", {}, "changepoints"),
+        ],
+    )
+    def test_other_algorithms(
+        self, client: TestClient, path: str, payload: dict[str, Any], field: str
+    ) -> None:
+        r = client.post(f"{API}/analysis/{path}", json=payload)
+        assert r.status_code == 200, r.text
+        assert field in r.json() and r.json()["headline"]
+
+    def test_trend_has_warning(self, client: TestClient) -> None:
+        body = client.post(f"{API}/analysis/trend", json={}).json()
+        assert body["indicative"] is True and "orientación" in body["warning"]
+
+
+class TestErrors:
+    def test_from_after_to(self, client: TestClient) -> None:
+        r = client.get(
+            f"{API}/summary", params={"from": "2026-02-06T11:30:00", "to": "2026-02-06T11:00:00"}
+        )
+        assert_error(r, 422, "INVALID_RANGE")
+
+    def test_range_outside_data(self, client: TestClient) -> None:
+        r = client.get(
+            f"{API}/series", params={"from": "2026-03-01T00:00:00", "to": "2026-03-02T00:00:00"}
+        )
+        assert_error(r, 404, "NO_DATA_IN_RANGE")
+
+    def test_unknown_metric(self, client: TestClient) -> None:
+        assert_error(
+            client.get(f"{API}/summary", params={"metric": "nope"}), 404, "METRIC_NOT_FOUND"
+        )
+
+    @pytest.mark.parametrize(
+        ("path", "params"),
+        [
+            ("series", {"max_points": 5}),
+            ("changes", {"top": 0}),
+            ("series", {"granularity": "2min"}),
+        ],
+    )
+    def test_query_parameter_out_of_range(
+        self, client: TestClient, path: str, params: dict[str, Any]
+    ) -> None:
+        assert_error(client.get(f"{API}/{path}", params=params), 422, "INVALID_PARAMETER")
+
+    def test_algorithm_parameter_out_of_range(self, client: TestClient) -> None:
+        r = client.post(f"{API}/analysis/anomalies", json={"sensitivity": 10})
+        error = assert_error(r, 422, "INVALID_PARAMETER")
+        assert error["details"]["param"] == "sensitivity"
+
+    def test_compare_empty_period(self, client: TestClient) -> None:
+        payload = {
+            "a": {"from": "2026-02-06T11:00:00", "to": "2026-02-06T11:10:00"},
+            "b": {"from": "2026-02-07T11:00:00", "to": "2026-02-07T11:10:00"},
+        }
+        assert_error(client.post(f"{API}/compare", json=payload), 404, "NO_DATA_IN_RANGE")
+
+    def test_metric_required_with_several(self, two_metrics_client: TestClient) -> None:
+        error = assert_error(two_metrics_client.get(f"{API}/summary"), 422, "INVALID_PARAMETER")
+        assert error["details"]["metrics"] == ["stores_a", "stores_b"]
+
+    def test_metric_chosen_with_several(self, two_metrics_client: TestClient) -> None:
+        body = two_metrics_client.get(f"{API}/summary", params={"metric": "stores_b"}).json()
+        assert body["last_value"] == 7
