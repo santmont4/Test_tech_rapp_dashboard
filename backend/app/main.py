@@ -7,15 +7,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import __version__
 from app.config import get_settings
 from app.errors import register_error_handlers
-from app.repositories.csv_repository import CsvRepository
+from app.repositories import build_repository
 from app.routers import analysis, analytics, health, series
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    # El dataset se carga y valida una sola vez; si el CSV es inválido, la app no arranca.
+    # El dataset se carga y valida una sola vez; si los datos son inválidos, la app no arranca.
     settings = get_settings()
-    app.state.repository = CsvRepository(settings.data_path, settings.timezone)
+    app.state.repository = build_repository(settings.data_path, settings.timezone)
     yield
 
 

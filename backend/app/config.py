@@ -6,7 +6,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Raíz del repo: backend/app/config.py -> sube dos niveles.
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_DATA_PATH = REPO_ROOT / "data" / "AVAILABILITY-data_-_2026-02-11T155953_683.csv"
+# Dataset consolidado por scripts/build_dataset.py (los CSV crudos no se despliegan).
+DEFAULT_DATA_PATH = REPO_ROOT / "data" / "availability.parquet"
 
 
 class Settings(BaseSettings):
