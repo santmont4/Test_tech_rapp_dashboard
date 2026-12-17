@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
+from app.schemas.common import DataQuality
+
 
 class Summary(BaseModel):
     metric: str
@@ -22,6 +24,7 @@ class Summary(BaseModel):
     up_intervals: int
     down_intervals: int
     flat_intervals: int
+    quality: DataQuality  # variaciones que cruzan huecos: excluidas de los conteos
 
 
 class Change(BaseModel):

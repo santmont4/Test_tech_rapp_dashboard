@@ -30,3 +30,6 @@ Thumbs.db
 
 # CSV crudos del monitor: entrada del ETL, no se versionan (sí el Parquet y su manifiesto).
 data/raw/
+
+# Imagen de referencia del diseño: solo local (captura de un tercero, no se versiona).
+docs/design/reference.png

@@ -9,6 +9,7 @@ import pandas as pd
 from app.errors import NoDataError
 from app.schemas.analytics import Change, Comparison, Period, Summary
 from app.schemas.common import finite_or_none, pct, to_datetime
+from app.services.series import split_deltas
 
 Direction = Literal["abs", "up", "down"]
 
@@ -16,7 +17,7 @@ Direction = Literal["abs", "up", "down"]
 def compute_summary(s: pd.Series) -> Summary:
     if s.empty:
         raise NoDataError("No hay datos en el periodo pedido.")
-    deltas = s.diff().dropna()
+    deltas, quality = split_deltas(s)  # sin las variaciones que cruzan huecos
     first, last = float(s.iloc[0]), float(s.iloc[-1])
     return Summary(
         metric=str(s.name),
@@ -37,23 +38,24 @@ def compute_summary(s: pd.Series) -> Summary:
         up_intervals=int((deltas > 0).sum()),
         down_intervals=int((deltas < 0).sum()),
         flat_intervals=int((deltas == 0).sum()),
+        quality=quality,
     )
 
 
 def interval_changes(s: pd.Series) -> pd.DataFrame:
     """Variación entre puntos consecutivos: timestamp, value, delta, pct_delta.
-    El primer punto no tiene anterior y se omite."""
-    previous = s.shift(1)
-    df = pd.DataFrame(
+    El primer punto no tiene anterior y se omite; las que cruzan un hueco, también."""
+    deltas, _ = split_deltas(s)
+    previous = s.shift(1).loc[deltas.index]
+    return pd.DataFrame(
         {
-            "timestamp": s.index,
-            "value": s.to_numpy(),
-            "delta": (s - previous).to_numpy(),
+            "timestamp": deltas.index,
+            "value": s.loc[deltas.index].to_numpy(),
+            "delta": deltas.to_numpy(),
             # Previo 0 -> NaN (luego null), nunca inf.
-            "pct_delta": ((s - previous) / previous.replace(0, np.nan) * 100).to_numpy(),
+            "pct_delta": (deltas / previous.replace(0, np.nan) * 100).to_numpy(),
         }
     )
-    return df.iloc[1:].reset_index(drop=True)
 
 
 def top_changes(s: pd.Series, n: int = 10, direction: Direction = "abs") -> list[Change]:
