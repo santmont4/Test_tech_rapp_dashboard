@@ -20,7 +20,7 @@ def noise(n: int, scale: float = 1.0) -> np.ndarray:
 class TestCatalog:
     def test_every_algorithm_documented(self) -> None:
         ids = {a.id for a in ALGORITHM_CATALOG}
-        assert ids == {"moving-average", "anomalies", "trend", "changepoints"}
+        assert ids == {"moving-average", "anomalies", "trend", "changepoints", "seasonal-anomalies"}
         for algo in ALGORITHM_CATALOG:
             assert algo.what_it_does and algo.when_to_use and algo.limitations
             for p in algo.params:

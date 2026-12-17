@@ -10,6 +10,8 @@ decisión en una presentación: preferir soluciones simples y explícitas.
 - [x] Fase 1: capa de datos y servicios
 - [x] Fase 2: API REST `/api/v1`
 - [x] Dataset completo: ETL offline de ~200 CSV a Parquet (rama `feat/dataset-etl`)
+- [x] Análisis multi-día: curva diaria, anomalías por horario, calidad y día vs. día
+  (rama `feat/multi-day-analysis`)
 - [ ] Fase 3: chat (LLM con tool calling)
 - [ ] Fase 4: frontend
 - [ ] Fase 5: despliegue (Vercel + Railway)
@@ -35,6 +37,11 @@ decisión en una presentación: preferir soluciones simples y explícitas.
 - **Tamaño de respuesta**: ninguna respuesta pasa de `MAX_RESPONSE_POINTS` (1.000) puntos: LTTB en
   `/series` y `/deltas`, `coarsen` (sube la granularidad) en `/analysis/*`. Los algoritmos, sin
   rango, analizan el último día completo; los `params` del resultado dicen qué se usó.
+- **Multi-día**: `services/multiday.py` (curva diaria, día vs. día), `services/quality.py`
+  (`DataQualityReport`: huecos nocturnos/cortos, cobertura, variaciones excluidas; un solo
+  objeto para dashboard y chat) y `seasonal_anomalies` (z robusto por franja horaria contra los
+  otros días). Endpoints: `/daily-profile`, `/quality`, `/compare/days`,
+  `/analysis/seasonal-anomalies`.
 - Errores: `{"error": {"code", "message", "details"}}`; códigos `INVALID_RANGE`,
   `METRIC_NOT_FOUND`, `NO_DATA_IN_RANGE`, `INVALID_PARAMETER`, `INTERNAL_ERROR` (`app/errors.py`).
 
@@ -101,7 +108,8 @@ Para todo el dataset:
 ## Próximas fases (no bloquear)
 
 - **Fase 3**: `app/llm/` con `tools.py` (envoltorios de `compute_summary`, `resample_series`,
-  `compare_periods`, `detect_anomalies`, `top_changes`), `orchestrator.py` (tool calling con el
+  `compare_periods`, `detect_anomalies`, `top_changes`, `quality_report`, `seasonal_anomalies`,
+  `compare_days`), `orchestrator.py` (tool calling con el
   SDK de Anthropic, modelo por `LLM_MODEL`), `prompts.py` (citar solo números de los tools; ante
   preguntas por tienda, "ese dato no existe"). `POST /api/v1/chat` con SSE y rate limit
   (agregar `anthropic` y `slowapi`). El cliente envía rango y granularidad activos.

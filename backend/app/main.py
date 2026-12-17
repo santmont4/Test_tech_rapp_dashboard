@@ -8,7 +8,7 @@ from app import __version__
 from app.config import get_settings
 from app.errors import register_error_handlers
 from app.repositories import build_repository
-from app.routers import analysis, analytics, health, series
+from app.routers import analysis, analytics, days, health, series
 
 
 @asynccontextmanager
@@ -34,7 +34,7 @@ def create_app() -> FastAPI:
     )
     register_error_handlers(app)
     app.include_router(health.router)
-    for module in (series, analytics, analysis):
+    for module in (series, analytics, days, analysis):
         app.include_router(module.router, prefix="/api/v1")
     return app
 

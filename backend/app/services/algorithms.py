@@ -1,6 +1,8 @@
 """Algoritmos de "un click". Funciones puras: reciben una pd.Series y devuelven un modelo
 Pydantic con el parámetro usado, una frase-resumen en español y el resultado."""
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -19,8 +21,10 @@ from app.schemas.analysis import (
     TrendResult,
 )
 from app.schemas.common import finite_or_none, to_datetime
+from app.schemas.multiday import SeasonalAnomaliesResult, SeasonalAnomaly, SeasonalPoint
 from app.services.ingestion import infer_step_seconds
-from app.services.series import split_deltas
+from app.services.multiday import second_of_day
+from app.services.series import Granularity, resample_series, split_deltas
 
 TREND_WARNING = (
     "La ventana es muy corta (cerca de 1 hora); úsalo como orientación, no como pronóstico."
@@ -117,6 +121,28 @@ ALGORITHM_CATALOG: list[AlgorithmInfo] = [
                 min=1,
                 max=60,
                 description="Puntos mínimos entre dos avisos, para no repetir el mismo cambio.",
+            ),
+        ],
+    ),
+    AlgorithmInfo(
+        id="seasonal-anomalies",
+        name="Inusual para su horario",
+        what_it_does="Compara cada punto con lo que suele pasar a esa misma hora en los otros "
+        "días y marca los que se salen de lo habitual.",
+        when_to_use="Para saber si una caída o una subida es rara de verdad o es lo normal a "
+        "esa hora (por ejemplo, la madrugada siempre es baja).",
+        limitations="Necesita varios días de referencia: con menos de 5 avisa que el resultado "
+        "es poco fiable, y con menos de 3 en una franja no la evalúa. Mezcla días de semana y "
+        "fines de semana.",
+        params=[
+            AlgorithmParam(
+                name="sensitivity",
+                type="float",
+                default=3.5,
+                min=1.5,
+                max=6,
+                description="Qué tan lejos de lo habitual debe estar un punto para marcarlo. "
+                "Más bajo marca más.",
             ),
         ],
     ),
@@ -320,4 +346,123 @@ def detect_changepoints(
         headline=headline,
         changepoints=changepoints,
         quality=quality,
+    )
+
+
+# Una franja se evalúa con al menos 3 días de referencia; con menos de 5 días en total se avisa.
+MIN_SCORED_REFERENCES = 3
+MIN_REFERENCE_DAYS = 5
+# La dispersión de cada franja se estima junto con sus vecinas (±2): ~10 valores por franja
+# darían una MAD muy inestable.
+SCALE_NEIGHBOR_SLOTS = 2
+
+
+def _slot_baseline(others: pd.DataFrame) -> tuple[pd.Series, pd.Series, pd.Series]:
+    """Para una tabla días × franjas: mediana por franja, escala robusta y cuántos días tienen
+    dato en cada franja.
+
+    La escala es la mediana de |día − mediana de los demás días| (dejando fuera cada día) en la
+    franja y sus vecinas. Así mide justo lo que luego se evalúa: un día nuevo contra la mediana
+    de otros. Medir contra la mediana que incluye al propio día subestima la dispersión con
+    pocos días (el día mediano aporta un 0) y dispara falsos positivos.
+    """
+    values = others.to_numpy(dtype="float64")
+    k = SCALE_NEIGHBOR_SLOTS
+    with warnings.catch_warnings():  # franjas sin datos: NaN, quedan sin puntaje
+        warnings.simplefilter("ignore", RuntimeWarning)
+        loo = (
+            np.stack(
+                [
+                    np.abs(values[i] - np.nanmedian(np.delete(values, i, axis=0), axis=0))
+                    for i in range(len(values))
+                ]
+            )
+            if len(values)
+            else values
+        )
+        padded = np.pad(loo, ((0, 0), (k, k)), constant_values=np.nan)
+        windows = np.lib.stride_tricks.sliding_window_view(padded, 2 * k + 1, axis=1)
+        pooled = windows.transpose(1, 0, 2).reshape(values.shape[1], -1)
+        scale = np.nanmedian(pooled, axis=1) if pooled.size else np.full(values.shape[1], np.nan)
+    return others.median(), pd.Series(scale, index=others.columns), others.count()
+
+
+def seasonal_anomalies(
+    target: pd.Series,
+    reference: pd.Series,
+    granularity: Granularity,
+    sensitivity: float = 3.5,
+) -> SeasonalAnomaliesResult:
+    """z robusto por franja horaria: cada punto de `target` (ya a `granularity`) contra la
+    distribución del mismo horario en los *otros* días de `reference` (serie cruda completa).
+
+    Lo esperado es la mediana de la franja; la escala sale de `_slot_baseline`. Un punto con
+    |z| > `sensitivity` es anómalo. Trabaja sobre niveles, no sobre variaciones, así que no
+    cruza huecos: una franja sin datos en otros días queda sin puntaje.
+    """
+    _check_params("seasonal-anomalies", sensitivity=sensitivity)
+    ref = resample_series(reference, granularity)
+    table = pd.DataFrame(
+        {"day": ref.index.date, "slot": second_of_day(ref.index), "v": ref.to_numpy()}
+    ).pivot(index="day", columns="slot", values="v")
+    days, slots = target.index.date, second_of_day(target.index)
+    points: list[SeasonalPoint] = []
+    anomalies: list[SeasonalAnomaly] = []
+    used_days: set[object] = set()
+    for day in dict.fromkeys(days):  # días del objetivo, en orden
+        others = table.drop(index=day, errors="ignore")
+        median, scale, count = _slot_baseline(others)
+        mask = days == day
+        used_days |= set(others.index[others.reindex(columns=slots[mask]).notna().any(axis=1)])
+        for t, v, slot in zip(target.index[mask], target[mask], slots[mask], strict=True):
+            n_ref = int(count.get(slot, 0))
+            expected = float(median.get(slot, np.nan))
+            sc = float(scale.get(slot, np.nan))
+            scored = n_ref >= MIN_SCORED_REFERENCES and sc > 0
+            z = 0.6745 * (v - expected) / sc if scored else None
+            band = sensitivity * sc / 0.6745 if scored else None
+            points.append(
+                SeasonalPoint(
+                    t=to_datetime(t),
+                    v=float(v),
+                    expected=finite_or_none(expected) if n_ref else None,
+                    lower=expected - band if band is not None else None,
+                    upper=expected + band if band is not None else None,
+                    score=z,
+                    n_reference_days=n_ref,
+                )
+            )
+            if z is not None and abs(z) > sensitivity:
+                anomalies.append(
+                    SeasonalAnomaly(
+                        timestamp=to_datetime(t),
+                        value=float(v),
+                        expected=expected,
+                        score=z,
+                        direction="up" if z > 0 else "down",
+                        n_reference_days=n_ref,
+                    )
+                )
+    n_days = len(used_days)
+    warning = (
+        f"Solo hay {n_days} días de referencia; con menos de {MIN_REFERENCE_DAYS} lo habitual "
+        "de cada horario es poco fiable."
+        if n_days < MIN_REFERENCE_DAYS
+        else None
+    )
+    headline = (
+        f"{len(anomalies)} puntos fuera de lo habitual para su horario, "
+        f"comparando con {n_days} días."
+        if anomalies
+        else f"Ningún punto fuera de lo habitual para su horario (referencia: {n_days} días)."
+    )
+    return SeasonalAnomaliesResult(
+        algorithm="seasonal-anomalies",
+        params={"sensitivity": sensitivity, "reference_days": n_days},
+        headline=headline,
+        reference_days=n_days,
+        unscored_points=sum(p.score is None for p in points),
+        warning=warning,
+        points=points,
+        anomalies=anomalies,
     )

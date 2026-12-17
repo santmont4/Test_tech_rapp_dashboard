@@ -8,7 +8,7 @@ import pandas as pd
 from app.schemas.common import DataQuality, ExcludedChange, Gap, to_datetime
 from app.services.ingestion import infer_step_seconds
 
-Granularity = Literal["10s", "1min", "5min", "10min", "30min", "1h"]
+Granularity = Literal["10s", "1min", "5min", "10min", "15min", "30min", "1h"]
 GRANULARITIES: list[Granularity] = list(get_args(Granularity))  # de fina a gruesa
 Aggregation = Literal["last", "mean", "min", "max"]
 # Ningún endpoint devuelve más puntos que esto (gráficos fluidos y JSON livianos).

@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import cast
 
 import pandas as pd
 from fastapi import APIRouter
@@ -13,12 +14,14 @@ from app.schemas.analysis import (
     MovingAverageResult,
     TrendResult,
 )
+from app.schemas.multiday import SeasonalAnomaliesResult
 from app.services.algorithms import (
     ALGORITHM_CATALOG,
     detect_anomalies,
     detect_changepoints,
     linear_trend,
     moving_average,
+    seasonal_anomalies,
 )
 from app.services.ingestion import infer_step_seconds
 from app.services.series import Granularity, coarsen, last_full_day
@@ -41,6 +44,10 @@ class MovingAverageRequest(AnalysisRequest):
 
 
 class AnomaliesRequest(AnalysisRequest):
+    sensitivity: float = 3.5
+
+
+class SeasonalAnomaliesRequest(AnalysisRequest):
     sensitivity: float = 3.5
 
 
@@ -116,4 +123,16 @@ def run_changepoints(
 ) -> ChangepointsResult:
     s, context = _prepare(body, repo, settings)
     result = detect_changepoints(s, body.threshold_sigma, body.drift_sigma, body.min_gap_points)
+    return _with_context(result, context)
+
+
+@router.post("/seasonal-anomalies")
+def run_seasonal_anomalies(
+    body: SeasonalAnomaliesRequest, repo: RepoDep, settings: SettingsDep
+) -> SeasonalAnomaliesResult:
+    """El rango pedido (o el último día completo) contra el mismo horario de los otros días."""
+    s, context = _prepare(body, repo, settings)
+    reference = repo.get_series(str(s.name), None, None)
+    granularity = cast(Granularity, context["granularity"])
+    result = seasonal_anomalies(s, reference, granularity, body.sensitivity)
     return _with_context(result, context)
