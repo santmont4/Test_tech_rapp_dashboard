@@ -9,6 +9,7 @@ decisión en una presentación: preferir soluciones simples y explícitas.
 - [x] Fase 0: repo y andamiaje
 - [x] Fase 1: capa de datos y servicios
 - [x] Fase 2: API REST `/api/v1`
+- [x] Dataset completo: ETL offline de ~200 CSV a Parquet (rama `feat/dataset-etl`)
 - [ ] Fase 3: chat (LLM con tool calling)
 - [ ] Fase 4: frontend
 - [ ] Fase 5: despliegue (Vercel + Railway)
@@ -16,8 +17,13 @@ decisión en una presentación: preferir soluciones simples y explícitas.
 ## Arquitectura
 
 - Frontend (Fase 4): React 18 + Vite + TS, Tailwind + shadcn/ui, TanStack Query, Recharts → Vercel.
-- Backend: Python 3.12 + FastAPI + pandas + numpy → Railway. Sin BD: el CSV se carga en memoria
-  al arrancar detrás de `DataRepository` (`app/repositories/base.py`).
+- Backend: Python 3.12 + FastAPI + pandas + numpy + pyarrow → Railway. Sin BD: el Parquet
+  consolidado se carga en memoria al arrancar detrás de `DataRepository`
+  (`app/repositories/base.py`). `ParquetRepository` y `CsvRepository` heredan de
+  `InMemoryRepository`; `build_repository` elige por extensión de `DATA_PATH`.
+- Datos: los CSV crudos (`data/raw/`, no versionados) se consolidan **offline** con
+  `backend/scripts/build_dataset.py` en `data/availability.parquet` + `availability.manifest.json`
+  (versionados). La API nunca lee los CSV crudos.
 - Capas, dependencias solo hacia abajo: `routers → services → repositories → datos`.
 - `services/` son **funciones puras**: reciben `pd.Series`/DataFrames y devuelven modelos
   Pydantic (nunca DataFrames). Se reutilizarán tal cual como tools del chatbot.
@@ -37,6 +43,15 @@ pytest -q --cov=app
 uvicorn app.main:app --reload      # docs en http://localhost:8000/docs
 ```
 
+Regenerar el dataset (desde la raíz del repo, con los CSV en `data/raw/`):
+
+```bash
+python backend/scripts/build_dataset.py --input data/raw --output data/availability.parquet
+```
+
+Versiones: pins exactos en `backend/pyproject.toml`; `backend/requirements.lock` (Linux, 3.12)
+se regenera con el comando que figura en su cabecera.
+
 Configuración solo por variables de entorno (ver `backend/.env.example`): `ENV`, `DATA_PATH`,
 `TIMEZONE`, `CORS_ORIGINS` (JSON), `MAX_POINTS_RESPONSE`.
 
@@ -54,18 +69,29 @@ Configuración solo por variables de entorno (ver `backend/.env.example`): `ENV`
 
 ## Hechos sobre los datos
 
-`data/AVAILABILITY-data_-_2026-02-11T155953_683.csv`:
+Dataset completo (`data/availability.parquet`, ver `data/availability.manifest.json`):
 
-- Una sola fila (métrica `synthetic_monitoring_visible_stores`, plot `NOW`) en formato **ancho**:
-  columnas 5+ son instantes; la celda es el conteo agregado de tiendas visibles.
+- 201 CSV exportados del monitor (ventanas de ~1 h solapadas 3 puntos, algunas parciales);
+  una sola métrica, `synthetic_monitoring_visible_stores`.
+- 69.128 filas leídas → 67.141 puntos únicos; 1.987 duplicados exactos; 0 conflictos.
+- Del 2026-02-01 06:11:20 al 2026-02-11 15:00:00 (UTC−5), paso 10 s.
+- 17 huecos: uno cada noche ~00:06 → 06:11 (~6 h; el monitor no cubre la madrugada) y varios
+  cortos (1–60 min). Se reportan, no se rellenan.
+
+Formato de cada CSV (ventana de referencia en `backend/tests/fixtures/`, 1 h, 363 puntos):
+
+- Una fila por métrica (plot `NOW`) en formato **ancho**: columnas 5+ son instantes; la celda es
+  el conteo agregado de tiendas visibles.
 - Meta: `Plot name`, `metric (sf_metric)`, `Value Prefix`, `Value Suffix` (las dos últimas vacías).
 - Encabezado de tiempo: `Fri Feb 06 2026 10:59:40 GMT-0500 (hora estándar de Colombia)`.
-- 363 puntos cada 10 s, de 2026-02-06 10:59:40 a 12:00:00 (UTC−5).
-- Primero 2.749.152; último 3.487.039; máx 3.496.699 (11:56:30); media ≈ 3.271.103,01.
-- Mayor subida +14.647 (11:01:40); mayor caída −10.604 (11:56:40); 81 de 362 intervalos caen.
+- Valores de referencia (2026-02-06 10:59:40 → 12:00:00): primero 2.749.152; último 3.487.039;
+  máx 3.496.699 (11:56:30); media ≈ 3.271.103,01; mayor subida +14.647 (11:01:40); mayor caída
+  −10.604 (11:56:40); 81 de 362 intervalos caen. Los tests con estos valores usan el CSV de fixtures.
+
+Para todo el dataset:
+
 - Es un **nivel (gauge)**: re-muestrear con el último valor, nunca sumar.
 - No hay dimensiones (tienda, ciudad, vertical). El esquema puede ganarlas sin romper la API.
-- La carpeta local de la prueba tiene ~200 CSV similares; hoy solo se usa este.
 
 ## Próximas fases (no bloquear)
 
