@@ -13,12 +13,14 @@ decisión en una presentación: preferir soluciones simples y explícitas.
 - [x] Análisis multi-día: curva diaria, anomalías por horario, calidad y día vs. día
   (rama `feat/multi-day-analysis`)
 - [x] Fase 3: chatbot por reglas (sin LLM), `POST /api/v1/chat` (rama `feat/rule-chatbot`)
-- [ ] Fase 4: frontend
+- [x] Fase 4: frontend React + Vite + TS + ECharts en `frontend/` (rama `feat/frontend`)
 - [ ] Fase 5: despliegue (Vercel + Railway)
 
 ## Arquitectura
 
-- Frontend (Fase 4): React 18 + Vite + TS, Tailwind + shadcn/ui, TanStack Query, Recharts → Vercel.
+- Frontend: React 19 + Vite + TS + ECharts (módulos sueltos), CSS propio con los tokens de
+  `docs/design.md`, sin router ni librería de datos (`src/lib/useApi.ts`). Todo dato sale de
+  `src/api/client.ts`; el frontend no calcula estadísticas (decisiones 41–45). → Vercel.
 - Backend: Python 3.12 + FastAPI + pandas + numpy + pyarrow → Railway. Sin BD: el Parquet
   consolidado se carga en memoria al arrancar detrás de `DataRepository`
   (`app/repositories/base.py`). `ParquetRepository` y `CsvRepository` heredan de
@@ -50,6 +52,13 @@ decisión en una presentación: preferir soluciones simples y explícitas.
   casos en la tabla de `tests/test_chatbot.py`.
 - Errores: `{"error": {"code", "message", "details"}}`; códigos `INVALID_RANGE`,
   `METRIC_NOT_FOUND`, `NO_DATA_IN_RANGE`, `INVALID_PARAMETER`, `INTERNAL_ERROR` (`app/errors.py`).
+
+## Comandos del frontend (desde `frontend/`)
+
+```bash
+npm ci && npm run dev                      # http://localhost:5173, proxy /api -> :8000
+npm run lint && npm run typecheck && npm test && npm run build
+```
 
 ## Comandos (desde `backend/`)
 
@@ -114,6 +123,4 @@ Para todo el dataset:
 
 ## Próximas fases (no bloquear)
 
-- **Fase 4**: KPIs, línea de tiempo con zoom, barras de variación, tabla de mayores cambios,
-  comparativa A vs B, panel de algoritmos de un click (usa `/analysis/catalog`) y chat.
 - **Fase 5**: Vercel (front) + Railway (API), CORS con lista blanca, `/health` como health check.

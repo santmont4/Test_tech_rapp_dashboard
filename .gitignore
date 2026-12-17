@@ -33,3 +33,5 @@ data/raw/
 
 # Imagen de referencia del diseño: solo local (captura de un tercero, no se versiona).
 docs/design/reference.png
+frontend/*.tsbuildinfo
+backend/data/

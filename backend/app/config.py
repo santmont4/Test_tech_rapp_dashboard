@@ -7,7 +7,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # Raíz del repo: backend/app/config.py -> sube dos niveles.
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # Dataset consolidado por scripts/build_dataset.py (los CSV crudos no se despliegan).
-DEFAULT_DATA_PATH = REPO_ROOT / "data" / "availability.parquet"
+# En Vercel solo se empaqueta backend/: scripts/vercel_build.py copia ahí el dataset.
+_BUNDLED_DATA = Path(__file__).resolve().parents[1] / "data" / "availability.parquet"
+DEFAULT_DATA_PATH = (
+    _BUNDLED_DATA if _BUNDLED_DATA.exists() else REPO_ROOT / "data" / "availability.parquet"
+)
 
 
 class Settings(BaseSettings):
