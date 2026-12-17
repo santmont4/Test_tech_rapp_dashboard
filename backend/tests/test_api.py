@@ -252,3 +252,66 @@ def test_default_app_serves_the_parquet() -> None:
         (m,) = c.get(f"{API}/metrics").json()["metrics"]
     assert health["n_points"] == m["n_points"] == 67141
     assert m["start"] == "2026-02-01T06:11:20-05:00" and m["n_gaps"] == 17
+
+
+class TestGapAwareApi:
+    @pytest.fixture
+    def gap_client(self) -> Iterator[TestClient]:
+        yield from client_for(FIXTURES / "with_gap.csv")  # 120 a las 11:00:00, 200 a las 11:05:00
+
+    def test_deltas_exclude_and_report_change_across_gap(self, gap_client: TestClient) -> None:
+        body = gap_client.get(f"{API}/deltas").json()
+        assert [p["v"] for p in body["points"]] == [10, 10, 10]  # sin el +80 del hueco
+        assert body["quality"]["excluded_intervals"] == 1
+        assert body["quality"]["excluded"][0]["delta"] == 80
+        assert gap_client.get(f"{API}/series").json()["quality"] is None
+
+    def test_changes_and_summary_report_quality(self, gap_client: TestClient) -> None:
+        changes = gap_client.get(f"{API}/changes").json()
+        assert [c["delta"] for c in changes["items"]] == [10, 10, 10]
+        assert changes["quality"]["excluded_intervals"] == 1
+        summary = gap_client.get(f"{API}/summary").json()
+        assert summary["up_intervals"] == 3 and summary["quality"]["excluded_intervals"] == 1
+
+    def test_max_points_capped_at_1000(self, client: TestClient) -> None:
+        assert_error(
+            client.get(f"{API}/series", params={"max_points": 1001}), 422, "INVALID_PARAMETER"
+        )
+
+
+@pytest.fixture(scope="module")
+def parquet_client() -> Iterator[TestClient]:
+    with TestClient(create_app()) as c:  # dataset completo, sin sustituir el repositorio
+        yield c
+
+
+class TestFullDataset:
+    def test_biggest_drop_is_real_not_a_gap(self, parquet_client: TestClient) -> None:
+        body = parquet_client.get(f"{API}/changes", params={"top": 1, "direction": "down"}).json()
+        # Antes ganaba −1.134.935 a las 06:11:20 del 5-feb: el salto sobre el hueco nocturno.
+        # Ahora gana una caída real: la bajada tras el pico de 4,58 M del 9-feb a las 20:45.
+        assert body["items"][0]["timestamp"] == "2026-02-09T20:45:50-05:00"
+        assert body["items"][0]["delta"] == -186481
+        assert body["quality"]["excluded_intervals"] == 17
+
+    def test_algorithms_default_to_last_full_day(self, parquet_client: TestClient) -> None:
+        body = parquet_client.post(f"{API}/analysis/anomalies", json={}).json()
+        assert body["params"]["from"].startswith("2026-02-10T00:00")
+        assert body["params"]["to"].startswith("2026-02-10T23:59:50")
+        assert body["params"]["granularity"] == "5min"  # 10 s daría ~6.600 puntos
+
+    @pytest.mark.parametrize("path", ["moving-average", "anomalies", "trend", "changepoints"])
+    def test_full_range_never_exceeds_1000_points(
+        self, parquet_client: TestClient, path: str
+    ) -> None:
+        payload = {"from": "2026-02-01T00:00:00", "to": "2026-02-12T00:00:00"}
+        body = parquet_client.post(f"{API}/analysis/{path}", json=payload).json()
+        assert body["params"]["granularity"] == "30min"
+        if path == "moving-average":
+            assert len(body["points"]) <= 1000
+
+    def test_explicit_range_is_respected(self, parquet_client: TestClient) -> None:
+        payload = {"from": "2026-02-06T11:00:00", "to": "2026-02-06T11:30:00"}
+        body = parquet_client.post(f"{API}/analysis/trend", json=payload).json()
+        assert body["params"]["granularity"] == "10s"
+        assert body["params"]["from"] == "2026-02-06T11:00:00-05:00"
