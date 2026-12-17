@@ -61,6 +61,7 @@ class TestMeta:
             "end": END,
             "n_points": 363,
             "step_seconds": 10,
+            "n_gaps": 0,
         }
 
     def test_docs_available(self, client: TestClient) -> None:
@@ -213,3 +214,41 @@ class TestErrors:
     def test_metric_chosen_with_several(self, two_metrics_client: TestClient) -> None:
         body = two_metrics_client.get(f"{API}/summary", params={"metric": "stores_b"}).json()
         assert body["last_value"] == 7
+
+
+class TestGaps:
+    @pytest.fixture
+    def gap_client(self) -> Iterator[TestClient]:
+        yield from client_for(FIXTURES / "with_gap.csv")  # hueco de 11:00:00 a 11:05:00
+
+    def test_metrics_counts_gaps(self, gap_client: TestClient) -> None:
+        (m,) = gap_client.get(f"{API}/metrics").json()["metrics"]
+        assert m["n_gaps"] == 1
+
+    def test_series_reports_gap_without_nulls(self, gap_client: TestClient) -> None:
+        body = gap_client.get(f"{API}/series").json()
+        assert body["gaps"] == [
+            {
+                "start": "2026-02-06T11:00:00-05:00",
+                "end": "2026-02-06T11:05:00-05:00",
+                "duration_seconds": 300.0,
+            }
+        ]
+        assert body["n_returned"] == 5 and all(p["v"] is not None for p in body["points"])
+
+    def test_gaps_outside_range_are_not_reported(self, gap_client: TestClient) -> None:
+        body = gap_client.get(f"{API}/series", params={"to": "2026-02-06T11:00:00"}).json()
+        assert body["gaps"] == []
+
+    def test_reference_window_has_no_gaps(self, client: TestClient) -> None:
+        assert client.get(f"{API}/series").json()["gaps"] == []
+        assert client.get(f"{API}/metrics").json()["metrics"][0]["n_gaps"] == 0
+
+
+def test_default_app_serves_the_parquet() -> None:
+    """Sin sustituir el repositorio, la app carga el dataset consolidado."""
+    with TestClient(create_app()) as c:
+        health = c.get("/health").json()
+        (m,) = c.get(f"{API}/metrics").json()["metrics"]
+    assert health["n_points"] == m["n_points"] == 67141
+    assert m["start"] == "2026-02-01T06:11:20-05:00" and m["n_gaps"] == 17
