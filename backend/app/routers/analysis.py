@@ -4,9 +4,10 @@ import pandas as pd
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.routers.deps import RepoDep, SettingsDep, load_series
+from app.routers.deps import RepoDep, SettingsDep, load_series, resolve_metric
 from app.schemas.analysis import (
     AlgorithmInfo,
+    AlgorithmResult,
     AnomaliesResult,
     ChangepointsResult,
     MovingAverageResult,
@@ -19,7 +20,8 @@ from app.services.algorithms import (
     linear_trend,
     moving_average,
 )
-from app.services.series import Granularity, resample_series
+from app.services.ingestion import infer_step_seconds
+from app.services.series import Granularity, coarsen, last_full_day
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
 
@@ -52,9 +54,35 @@ class ChangepointsRequest(AnalysisRequest):
     min_gap_points: int = 6
 
 
-def _series(body: AnalysisRequest, repo: RepoDep, settings: SettingsDep) -> pd.Series:
-    s = load_series(repo, settings.timezone, body.metric, body.from_, body.to)
-    return resample_series(s, body.granularity)
+def _prepare(
+    body: AnalysisRequest, repo: RepoDep, settings: SettingsDep
+) -> tuple[pd.Series, dict[str, int | float | str]]:
+    """Serie lista para un algoritmo y el contexto realmente usado (rango y granularidad).
+
+    Sin rango, se analiza el último día completo (o todo, si no hay ninguno). Si la serie
+    supera MAX_RESPONSE_POINTS se sube la granularidad, para que la respuesta no pase de
+    ~1.000 puntos.
+    """
+    start, end = body.from_, body.to
+    if start is None and end is None:
+        name = resolve_metric(repo, body.metric)
+        full = repo.get_series(name, None, None)
+        day = last_full_day(full.index[0], full.index[-1], infer_step_seconds(full))
+        if day is not None:
+            start, end = day
+    raw = load_series(repo, settings.timezone, body.metric, start, end)
+    s, granularity = coarsen(raw, body.granularity)
+    context: dict[str, int | float | str] = {
+        "from": raw.index[0].isoformat(),
+        "to": raw.index[-1].isoformat(),
+        "granularity": granularity,
+    }
+    return s, context
+
+
+def _with_context[R: AlgorithmResult](result: R, context: dict[str, int | float | str]) -> R:
+    result.params.update(context)
+    return result
 
 
 @router.get("/catalog")
@@ -66,23 +94,26 @@ def catalog() -> list[AlgorithmInfo]:
 def run_moving_average(
     body: MovingAverageRequest, repo: RepoDep, settings: SettingsDep
 ) -> MovingAverageResult:
-    return moving_average(_series(body, repo, settings), body.window_points)
+    s, context = _prepare(body, repo, settings)
+    return _with_context(moving_average(s, body.window_points), context)
 
 
 @router.post("/anomalies")
 def run_anomalies(body: AnomaliesRequest, repo: RepoDep, settings: SettingsDep) -> AnomaliesResult:
-    return detect_anomalies(_series(body, repo, settings), body.sensitivity)
+    s, context = _prepare(body, repo, settings)
+    return _with_context(detect_anomalies(s, body.sensitivity), context)
 
 
 @router.post("/trend")
 def run_trend(body: TrendRequest, repo: RepoDep, settings: SettingsDep) -> TrendResult:
-    return linear_trend(_series(body, repo, settings), body.horizon_points)
+    s, context = _prepare(body, repo, settings)
+    return _with_context(linear_trend(s, body.horizon_points), context)
 
 
 @router.post("/changepoints")
 def run_changepoints(
     body: ChangepointsRequest, repo: RepoDep, settings: SettingsDep
 ) -> ChangepointsResult:
-    return detect_changepoints(
-        _series(body, repo, settings), body.threshold_sigma, body.drift_sigma, body.min_gap_points
-    )
+    s, context = _prepare(body, repo, settings)
+    result = detect_changepoints(s, body.threshold_sigma, body.drift_sigma, body.min_gap_points)
+    return _with_context(result, context)

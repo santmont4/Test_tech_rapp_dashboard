@@ -8,8 +8,9 @@ from app.errors import InvalidRangeError
 from app.routers.deps import RepoDep, SettingsDep, load_series, to_local
 from app.routers.series import From, To
 from app.schemas.analytics import Change, Comparison, Period, Summary
+from app.schemas.common import DataQuality
 from app.services.analytics import Direction, compare_periods, compute_summary, top_changes
-from app.services.series import Granularity, resample_series
+from app.services.series import Granularity, resample_series, split_deltas
 
 router = APIRouter(tags=["analytics"])
 
@@ -17,6 +18,7 @@ router = APIRouter(tags=["analytics"])
 class ChangesResponse(BaseModel):
     granularity: str
     items: list[Change]
+    quality: DataQuality  # variaciones que cruzan huecos: no compiten por el top
 
 
 class RangeIn(BaseModel):
@@ -55,7 +57,10 @@ def changes(
     direction: Direction = "abs",
 ) -> ChangesResponse:
     s = resample_series(load_series(repo, settings.timezone, metric, from_, to), granularity)
-    return ChangesResponse(granularity=granularity, items=top_changes(s, top, direction))
+    _, quality = split_deltas(s)
+    return ChangesResponse(
+        granularity=granularity, items=top_changes(s, top, direction), quality=quality
+    )
 
 
 @router.post("/compare")

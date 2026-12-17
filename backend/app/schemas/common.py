@@ -35,3 +35,15 @@ class Gap(BaseModel):
     start: datetime  # último punto antes del hueco
     end: datetime  # primer punto después del hueco
     duration_seconds: float
+
+
+class ExcludedChange(Gap):
+    """Variación que cruza un hueco: no es un cambio real en 10 s, así que no entra en los
+    cálculos de variación, pero se reporta para que no desaparezca en silencio."""
+
+    delta: float
+
+
+class DataQuality(BaseModel):
+    excluded_intervals: int
+    excluded: list[ExcludedChange]

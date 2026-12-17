@@ -1,15 +1,18 @@
 """Re-muestreo y reducción de puntos para graficar."""
 
-from typing import Literal
+from typing import Literal, get_args
 
 import numpy as np
 import pandas as pd
 
-from app.schemas.common import Gap, to_datetime
+from app.schemas.common import DataQuality, ExcludedChange, Gap, to_datetime
 from app.services.ingestion import infer_step_seconds
 
-Granularity = Literal["10s", "1min", "5min", "10min"]
+Granularity = Literal["10s", "1min", "5min", "10min", "30min", "1h"]
+GRANULARITIES: list[Granularity] = list(get_args(Granularity))  # de fina a gruesa
 Aggregation = Literal["last", "mean", "min", "max"]
+# Ningún endpoint devuelve más puntos que esto (gráficos fluidos y JSON livianos).
+MAX_RESPONSE_POINTS = 1000
 
 
 def resample_series(s: pd.Series, granularity: Granularity, agg: Aggregation = "last") -> pd.Series:
@@ -58,18 +61,73 @@ def downsample(s: pd.Series, max_points: int) -> pd.Series:
     return s.iloc[lttb(x, s.to_numpy(dtype="float64"), max_points)]
 
 
+def _gap_mask(s: pd.Series, step_seconds: int | None) -> tuple[np.ndarray, np.ndarray]:
+    """Para cada punto (desde el segundo): segundos desde el anterior y si ese salto es un
+    hueco (> 1,5 × paso típico; el margen tolera pequeñas desviaciones del reloj)."""
+    seconds = s.index.to_series().diff().dt.total_seconds().to_numpy()[1:]
+    step = step_seconds or infer_step_seconds(s)
+    return seconds, seconds > 1.5 * step
+
+
 def detect_gaps(s: pd.Series, step_seconds: int | None = None) -> list[Gap]:
-    """Huecos: saltos entre puntos consecutivos mayores que 1,5 × el paso típico.
-    El margen de 0,5 pasos tolera pequeñas desviaciones del reloj del monitor."""
+    """Huecos: saltos entre puntos consecutivos mayores que 1,5 × el paso típico. No se rellenan."""
     if len(s) < 2:
         return []
-    step = step_seconds or infer_step_seconds(s)
-    diffs = s.index.to_series().diff().dt.total_seconds().to_numpy()
+    seconds, is_gap = _gap_mask(s, step_seconds)
     return [
         Gap(
-            start=to_datetime(s.index[i - 1]),
-            end=to_datetime(s.index[i]),
-            duration_seconds=float(diffs[i]),
+            start=to_datetime(s.index[i]),
+            end=to_datetime(s.index[i + 1]),
+            duration_seconds=float(seconds[i]),
         )
-        for i in np.flatnonzero(diffs > 1.5 * step)
+        for i in np.flatnonzero(is_gap)
     ]
+
+
+def split_deltas(s: pd.Series, step_seconds: int | None = None) -> tuple[pd.Series, DataQuality]:
+    """Variación entre puntos consecutivos, sin las que cruzan un hueco.
+
+    Tras 6 h sin datos, "último antes − primero después" no es un cambio ocurrido en un paso:
+    tratarlo como tal inventa caídas y subidas récord. Se excluye de todo cálculo de variación
+    y se devuelve en `DataQuality` para que quede a la vista. El índice de cada variación es
+    el instante del punto que la cierra.
+    """
+    deltas = s.diff().iloc[1:]
+    if deltas.empty:
+        return deltas, DataQuality(excluded_intervals=0, excluded=[])
+    seconds, is_gap = _gap_mask(s, step_seconds)
+    excluded = [
+        ExcludedChange(
+            start=to_datetime(s.index[i]),
+            end=to_datetime(s.index[i + 1]),
+            duration_seconds=float(seconds[i]),
+            delta=float(deltas.iloc[i]),
+        )
+        for i in np.flatnonzero(is_gap)
+    ]
+    return deltas[~is_gap], DataQuality(excluded_intervals=len(excluded), excluded=excluded)
+
+
+def coarsen(
+    s: pd.Series, granularity: Granularity, max_points: int = MAX_RESPONSE_POINTS
+) -> tuple[pd.Series, Granularity]:
+    """Re-muestrea a `granularity`; si quedan más de `max_points`, sube a la siguiente
+    granularidad más gruesa. Devuelve la serie y la granularidad realmente usada."""
+    for g in GRANULARITIES[GRANULARITIES.index(granularity) :]:
+        out = resample_series(s, g)
+        if len(out) <= max_points:
+            return out, g
+    # shortcut: con 1 h el límite se supera a partir de ~41 días; agregar "1d" si hace falta.
+    return out, g
+
+
+def last_full_day(
+    start: pd.Timestamp, end: pd.Timestamp, step_seconds: int
+) -> tuple[pd.Timestamp, pd.Timestamp] | None:
+    """Último día calendario completo dentro de [start, end], en la zona de los datos.
+    Un día está completo si los datos llegan hasta su último paso (p. ej. 23:59:50).
+    None si los datos no cubren ningún día entero desde su medianoche."""
+    day_start = (end + pd.Timedelta(seconds=step_seconds)).normalize() - pd.Timedelta(days=1)
+    if day_start < start:
+        return None
+    return day_start, day_start + pd.Timedelta(days=1) - pd.Timedelta(microseconds=1)

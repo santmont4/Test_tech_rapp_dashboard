@@ -3,6 +3,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from app.schemas.common import DataQuality
+
 
 class AlgorithmParam(BaseModel):
     name: str
@@ -28,6 +30,8 @@ class AlgorithmResult(BaseModel):
     algorithm: str
     params: dict[str, int | float | str]  # los realmente usados
     headline: str
+    # Variaciones que cruzan huecos (excluidas). Solo en algoritmos que trabajan con variaciones.
+    quality: DataQuality | None = None
 
 
 class SmoothedPoint(BaseModel):

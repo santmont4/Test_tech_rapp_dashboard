@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.common import Gap, Point
+from app.schemas.common import DataQuality, Gap, Point
 
 
 class HealthResponse(BaseModel):
@@ -40,3 +40,4 @@ class SeriesResponse(BaseModel):
     downsampled: bool
     points: list[Point]
     gaps: list[Gap]  # huecos dentro del rango pedido; los puntos no traen nulls
+    quality: DataQuality | None = None  # solo en /deltas: variaciones excluidas por huecos

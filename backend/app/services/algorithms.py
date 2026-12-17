@@ -20,6 +20,7 @@ from app.schemas.analysis import (
 )
 from app.schemas.common import finite_or_none, to_datetime
 from app.services.ingestion import infer_step_seconds
+from app.services.series import split_deltas
 
 TREND_WARNING = (
     "La ventana es muy corta (cerca de 1 hora); úsalo como orientación, no como pronóstico."
@@ -169,7 +170,8 @@ def moving_average(s: pd.Series, window_points: int = 6) -> MovingAverageResult:
 
 def detect_anomalies(s: pd.Series, sensitivity: float = 3.5) -> AnomaliesResult:
     _check_params("anomalies", sensitivity=sensitivity)
-    deltas = s.diff().dropna()
+    deltas, quality = split_deltas(s)  # sin las que cruzan huecos
+    positions = s.index.get_indexer(deltas.index)
     scored = _robust_z(deltas) if len(deltas) > 1 else None
     scale = scored[1] if scored else "none"
     anomalies: list[Anomaly] = []
@@ -188,8 +190,9 @@ def detect_anomalies(s: pd.Series, sensitivity: float = 3.5) -> AnomaliesResult:
                     direction="up" if deltas.iloc[i] > 0 else "down",
                 )
             )
-        # Anomalías en posiciones consecutivas forman un solo evento.
-        groups = np.split(flagged, np.flatnonzero(np.diff(flagged) > 1) + 1) if len(flagged) else []
+        # Anomalías en puntos consecutivos de la serie forman un solo evento; un hueco corta.
+        breaks = np.flatnonzero(np.diff(positions[flagged]) > 1) + 1
+        groups = np.split(flagged, breaks) if len(flagged) else []
         for g in groups:
             events.append(
                 AnomalyEvent(
@@ -212,6 +215,7 @@ def detect_anomalies(s: pd.Series, sensitivity: float = 3.5) -> AnomaliesResult:
         headline=headline,
         anomalies=anomalies,
         events=events,
+        quality=quality,
     )
 
 
@@ -276,7 +280,8 @@ def detect_changepoints(
         drift_sigma=drift_sigma,
         min_gap_points=min_gap_points,
     )
-    deltas = s.diff().dropna()
+    deltas, quality = split_deltas(s)  # sin las que cruzan huecos
+    positions = s.index.get_indexer(deltas.index)
     scored = _robust_z(deltas) if len(deltas) > 1 else None
     changepoints: list[Changepoint] = []
     if scored:
@@ -284,6 +289,8 @@ def detect_changepoints(
         s_pos = s_neg = 0.0
         last = -min_gap_points
         for i, zi in enumerate(z):
+            if i > 0 and positions[i] - positions[i - 1] > 1:
+                s_pos = s_neg = 0.0  # tras un hueco se empieza a acumular de cero
             s_pos = max(0.0, s_pos + zi - drift_sigma)
             s_neg = max(0.0, s_neg - zi - drift_sigma)
             if s_pos > threshold_sigma or s_neg > threshold_sigma:
@@ -312,4 +319,5 @@ def detect_changepoints(
         },
         headline=headline,
         changepoints=changepoints,
+        quality=quality,
     )
