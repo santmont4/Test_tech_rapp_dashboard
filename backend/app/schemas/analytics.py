@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
-from app.schemas.common import DataQuality
+from app.schemas.common import DataQuality, QualityStats
 
 
 class Summary(BaseModel):
@@ -46,3 +46,6 @@ class Comparison(BaseModel):
     mean_pct_diff: float | None
     net_change_a: float
     net_change_b: float
+    data_quality_a: QualityStats  # cobertura y huecos de cada periodo
+    data_quality_b: QualityStats
+    warnings: list[str]  # p. ej. coberturas muy distintas: la comparación puede estar sesgada

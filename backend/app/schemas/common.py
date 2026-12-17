@@ -47,3 +47,15 @@ class ExcludedChange(Gap):
 class DataQuality(BaseModel):
     excluded_intervals: int
     excluded: list[ExcludedChange]
+
+
+class QualityStats(BaseModel):
+    start: datetime  # periodo evaluado (denominador de la cobertura)
+    end: datetime
+    n_points: int
+    coverage_pct: float  # % del periodo con datos: puntos × paso / duración
+    n_gaps: int
+    n_night_gaps: int
+    n_short_gaps: int
+    gap_seconds: float  # tiempo sin datos dentro de los huecos
+    excluded_changes: int  # variaciones que cruzan un hueco (excluidas de todo cálculo)
