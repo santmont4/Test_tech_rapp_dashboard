@@ -131,12 +131,19 @@ class TestAnalytics:
         body = client.post(f"{API}/compare", json=payload).json()
         assert body["a"]["n_points"] == 180 and body["b"]["n_points"] == 181
         assert body["mean_diff"] == pytest.approx(body["b"]["mean"] - body["a"]["mean"])
+        assert body["data_quality_a"]["coverage_pct"] == 100 and body["warnings"] == []
 
 
 class TestAnalysis:
     def test_catalog(self, client: TestClient) -> None:
         ids = [a["id"] for a in client.get(f"{API}/analysis/catalog").json()]
-        assert ids == ["moving-average", "anomalies", "trend", "changepoints"]
+        assert ids == [
+            "moving-average",
+            "anomalies",
+            "trend",
+            "changepoints",
+            "seasonal-anomalies",
+        ]
 
     def test_anomalies_include_real_drop(self, client: TestClient) -> None:
         body = client.post(f"{API}/analysis/anomalies", json={"sensitivity": 3.5}).json()
@@ -306,7 +313,7 @@ class TestFullDataset:
     ) -> None:
         payload = {"from": "2026-02-01T00:00:00", "to": "2026-02-12T00:00:00"}
         body = parquet_client.post(f"{API}/analysis/{path}", json=payload).json()
-        assert body["params"]["granularity"] == "30min"
+        assert body["params"]["granularity"] == "15min"
         if path == "moving-average":
             assert len(body["points"]) <= 1000
 
@@ -315,3 +322,72 @@ class TestFullDataset:
         body = parquet_client.post(f"{API}/analysis/trend", json=payload).json()
         assert body["params"]["granularity"] == "10s"
         assert body["params"]["from"] == "2026-02-06T11:00:00-05:00"
+
+
+class TestMultiDay:
+    """Endpoints multi-día sobre el dataset completo (11 días, 17 huecos)."""
+
+    def test_quality_classifies_the_real_gaps(self, parquet_client: TestClient) -> None:
+        body = parquet_client.get(f"{API}/quality").json()
+        r = body["range"]
+        assert (r["n_gaps"], r["n_night_gaps"], r["n_short_gaps"]) == (17, 10, 7)
+        assert r["excluded_changes"] == 17 and body["step_seconds"] == 10
+        days = {d["date"]: d for d in body["days"]}
+        assert len(days) == 11
+        # El 8-feb pierde además casi 1 h a las 19:00: es corto (< 1 h) y baja su cobertura.
+        assert (days["2026-02-08"]["n_night_gaps"], days["2026-02-08"]["n_short_gaps"]) == (1, 1)
+        assert days["2026-02-08"]["coverage_pct"] < days["2026-02-07"]["coverage_pct"] < 75
+
+    def test_quality_with_range(self, parquet_client: TestClient) -> None:
+        params = {"from": "2026-02-08T00:00:00", "to": "2026-02-09T00:00:00"}
+        body = parquet_client.get(f"{API}/quality", params=params).json()
+        assert [d["date"] for d in body["days"]] == ["2026-02-08"]
+        assert body["range"]["n_gaps"] == 2
+
+    def test_daily_profile_overlays_every_day_under_the_cap(
+        self, parquet_client: TestClient
+    ) -> None:
+        body = parquet_client.get(f"{API}/daily-profile").json()
+        assert body["granularity"] == "15min" and body["n_points"] <= 1000
+        assert len(body["days"]) == 11
+        day = body["days"][1]  # 2-feb: hueco nocturno y otro corto a las 23:00
+        assert day["date"] == "2026-02-02" and len(day["gaps"]) == 2
+        assert day["points"][0]["second_of_day"] == 0
+
+    def test_daily_profile_short_range_keeps_fine_granularity(
+        self, parquet_client: TestClient
+    ) -> None:
+        params = {"from": "2026-02-09T12:00:00", "to": "2026-02-10T12:00:00"}
+        body = parquet_client.get(f"{API}/daily-profile", params=params).json()
+        assert body["granularity"] == "5min" and len(body["days"]) == 2
+
+    def test_seasonal_anomalies_find_the_feb_10_outage(self, parquet_client: TestClient) -> None:
+        body = parquet_client.post(f"{API}/analysis/seasonal-anomalies", json={}).json()
+        assert body["params"]["from"].startswith("2026-02-10T00:00")
+        assert body["reference_days"] == 10 and body["warning"] is None
+        afternoon = [
+            a for a in body["anomalies"] if "T15:" in a["timestamp"] or "T16:" in a["timestamp"]
+        ]
+        # 15:20–16:35: las tiendas visibles caen de ~5,6 M a ~1,8 M (−68 %) durante ~75 min.
+        assert len(afternoon) >= 10 and all(a["direction"] == "down" for a in afternoon)
+        assert len(body["points"]) <= 1000
+
+    def test_seasonal_anomalies_warn_without_other_days(self, client: TestClient) -> None:
+        body = client.post(f"{API}/analysis/seasonal-anomalies", json={}).json()
+        assert body["reference_days"] == 0 and body["warning"] is not None
+        assert body["anomalies"] == [] and body["unscored_points"] == len(body["points"])
+
+    def test_compare_days_aligns_hours(self, parquet_client: TestClient) -> None:
+        payload = {"day_a": "2026-02-03", "day_b": "2026-02-10"}
+        body = parquet_client.post(f"{API}/compare/days", json=payload).json()
+        assert body["aligned"]["n_common_slots"] == 216
+        assert body["aligned"]["biggest_diff"]["second_of_day"] == 16 * 3600 + 15 * 60
+        assert body["comparison"]["data_quality_b"]["n_night_gaps"] == 1
+
+    def test_compare_days_errors(self, parquet_client: TestClient) -> None:
+        same = {"day_a": "2026-02-03", "day_b": "2026-02-03"}
+        assert_error(parquet_client.post(f"{API}/compare/days", json=same), 422, "INVALID_RANGE")
+        empty = {"day_a": "2026-02-03", "day_b": "2026-03-01"}
+        assert_error(
+            parquet_client.post(f"{API}/compare/days", json=empty), 404, "NO_DATA_IN_RANGE"
+        )
