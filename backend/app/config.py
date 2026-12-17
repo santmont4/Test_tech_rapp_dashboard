@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     timezone: str = "America/Bogota"
     cors_origins: list[str] = ["http://localhost:5173"]
     max_points_response: int = 500
+    # Chat: preguntas por IP por ventana y largo máximo del mensaje.
+    chat_rate_limit: int = 20
+    chat_rate_window_seconds: int = 60
+    chat_max_message_chars: int = 500
 
 
 @lru_cache

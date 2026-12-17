@@ -12,7 +12,7 @@ decisión en una presentación: preferir soluciones simples y explícitas.
 - [x] Dataset completo: ETL offline de ~200 CSV a Parquet (rama `feat/dataset-etl`)
 - [x] Análisis multi-día: curva diaria, anomalías por horario, calidad y día vs. día
   (rama `feat/multi-day-analysis`)
-- [ ] Fase 3: chat (LLM con tool calling)
+- [x] Fase 3: chatbot por reglas (sin LLM), `POST /api/v1/chat` (rama `feat/rule-chatbot`)
 - [ ] Fase 4: frontend
 - [ ] Fase 5: despliegue (Vercel + Railway)
 
@@ -42,6 +42,12 @@ decisión en una presentación: preferir soluciones simples y explícitas.
   objeto para dashboard y chat) y `seasonal_anomalies` (z robusto por franja horaria contra los
   otros días). Endpoints: `/daily-profile`, `/quality`, `/compare/days`,
   `/analysis/seasonal-anomalies`.
+- **Chatbot por reglas** (`services/chat_nlu.py` + `services/chatbot.py`, decisiones 35–40):
+  normaliza, puntúa intenciones por palabras clave (con `difflib` para errores leves), extrae
+  fechas y horas, y responde **solo** con números de los servicios (`data` + `source`). Rango:
+  mensaje > visible > último día completo. Rate limit por IP en memoria (`app/rate_limit.py`).
+  Para una intención nueva: palabras en `_KEYWORDS`, un handler en `HANDLERS`, sugerencias y
+  casos en la tabla de `tests/test_chatbot.py`.
 - Errores: `{"error": {"code", "message", "details"}}`; códigos `INVALID_RANGE`,
   `METRIC_NOT_FOUND`, `NO_DATA_IN_RANGE`, `INVALID_PARAMETER`, `INTERNAL_ERROR` (`app/errors.py`).
 
@@ -65,7 +71,8 @@ Versiones: pins exactos en `backend/pyproject.toml`; `backend/requirements.lock`
 se regenera con el comando que figura en su cabecera.
 
 Configuración solo por variables de entorno (ver `backend/.env.example`): `ENV`, `DATA_PATH`,
-`TIMEZONE`, `CORS_ORIGINS` (JSON), `MAX_POINTS_RESPONSE`.
+`TIMEZONE`, `CORS_ORIGINS` (JSON), `MAX_POINTS_RESPONSE`, `CHAT_RATE_LIMIT`,
+`CHAT_RATE_WINDOW_SECONDS`, `CHAT_MAX_MESSAGE_CHARS`.
 
 ## Convenciones
 
@@ -107,12 +114,6 @@ Para todo el dataset:
 
 ## Próximas fases (no bloquear)
 
-- **Fase 3**: `app/llm/` con `tools.py` (envoltorios de `compute_summary`, `resample_series`,
-  `compare_periods`, `detect_anomalies`, `top_changes`, `quality_report`, `seasonal_anomalies`,
-  `compare_days`), `orchestrator.py` (tool calling con el
-  SDK de Anthropic, modelo por `LLM_MODEL`), `prompts.py` (citar solo números de los tools; ante
-  preguntas por tienda, "ese dato no existe"). `POST /api/v1/chat` con SSE y rate limit
-  (agregar `anthropic` y `slowapi`). El cliente envía rango y granularidad activos.
 - **Fase 4**: KPIs, línea de tiempo con zoom, barras de variación, tabla de mayores cambios,
   comparativa A vs B, panel de algoritmos de un click (usa `/analysis/catalog`) y chat.
 - **Fase 5**: Vercel (front) + Railway (API), CORS con lista blanca, `/health` como health check.
