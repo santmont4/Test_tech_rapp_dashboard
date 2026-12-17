@@ -85,6 +85,16 @@ El panel tiene cuatro secciones: Visión general (KPIs, gráfico con zoom y cali
 Variaciones, Comparativas (A vs. B, día vs. día y curva diaria) y Algoritmos. Además, un chat
 flotante usa el rango visible. Se puede exportar a CSV y PNG.
 
+## Desplegar en Vercel
+
+Un solo proyecto de Vercel con dos servicios (`vercel.json`, Vercel Services, en beta): `/api/*` y
+`/health` van al backend FastAPI (`backend/`) y el resto al panel (`frontend/`). Al compartir dominio
+no hace falta `VITE_API_URL` ni CORS. Como Vercel solo empaqueta `backend/`, el build copia
+`data/availability.parquet` dentro de esa carpeta (`backend/scripts/vercel_build.py`).
+
+Importa el repo en Vercel con Root Directory en la raíz del repo; cada push a `main` publica en
+producción y cada rama tiene su vista previa.
+
 ## Tests y lint
 
 ```bash

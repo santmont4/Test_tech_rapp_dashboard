@@ -321,3 +321,11 @@ a un servicio. Módulos nuevos: `services/multiday.py` (curva diaria y día vs. 
       - No hay pruebas de componentes, solo de formato y del cliente de la API.
     - De paso se corrigió en el backend el aviso de la tendencia, que aún decía «ventana de
       cerca de 1 hora» (venía de cuando solo existía la ventana de referencia).
+
+46. **Despliegue en Vercel con Services**: un proyecto, dos servicios (FastAPI en `backend/` y
+    Vite en `frontend/`) bajo el mismo dominio, así que no hace falta CORS y frontend y backend se
+    despliegan y revierten juntos. Vercel solo empaqueta la carpeta del servicio, así que el build
+    del backend (`[tool.vercel.scripts]`) copia el Parquet y su manifiesto a `backend/data/`
+    (ignorada por git), y `config.py` la usa si existe. Límites: Services está en beta, y el límite
+    de 20 preguntas por minuto del chat vive en la memoria de cada instancia, así que en Vercel es
+    aproximado.

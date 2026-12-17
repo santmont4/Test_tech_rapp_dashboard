@@ -34,3 +34,7 @@ select = ["E", "F", "I", "B", "UP"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# Despliegue en Vercel (servicio "backend" de vercel.json).
+[tool.vercel.scripts]
+build = "python scripts/vercel_build.py"
