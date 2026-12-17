@@ -4,11 +4,12 @@ from typing import Annotated
 import pandas as pd
 from fastapi import APIRouter, Query
 
+from app.repositories.base import DataRepository
 from app.routers.deps import RepoDep, SettingsDep, load_series
 from app.schemas.common import Point, to_datetime
 from app.schemas.series import MetricInfo, MetricsResponse, SeriesResponse
 from app.services.ingestion import infer_step_seconds
-from app.services.series import Granularity, downsample, resample_series
+from app.services.series import Granularity, detect_gaps, downsample, resample_series
 
 router = APIRouter(tags=["series"])
 
@@ -30,17 +31,23 @@ def list_metrics(repo: RepoDep) -> MetricsResponse:
                 end=to_datetime(end),
                 n_points=len(s),
                 step_seconds=infer_step_seconds(s),
+                n_gaps=len(detect_gaps(s)),
             )
         )
     return MetricsResponse(metrics=infos)
 
 
 def _response(
-    metric: str, granularity: str, s: pd.Series, values: pd.Series, max_points: int
+    repo: DataRepository, raw: pd.Series, granularity: Granularity, max_points: int, deltas: bool
 ) -> SeriesResponse:
+    s = resample_series(raw, granularity)
+    values = s.diff().dropna() if deltas else s
     out = downsample(values, max_points)
+    # Huecos sobre los datos crudos del rango, con el paso típico de toda la métrica:
+    # un rango corto no alcanza para estimar el paso. No se insertan nulls en `points`.
+    step = infer_step_seconds(repo.get_series(str(raw.name), None, None))
     return SeriesResponse(
-        metric=metric,
+        metric=str(raw.name),
         granularity=granularity,
         from_=to_datetime(s.index[0]),
         to=to_datetime(s.index[-1]),
@@ -48,6 +55,7 @@ def _response(
         n_returned=len(out),
         downsampled=len(out) < len(values),
         points=[Point(t=to_datetime(t), v=float(v)) for t, v in out.items()],
+        gaps=detect_gaps(raw, step),
     )
 
 
@@ -61,9 +69,9 @@ def get_series(
     granularity: Granularity = "10s",
     max_points: MaxPoints = None,
 ) -> SeriesResponse:
-    s = resample_series(load_series(repo, settings.timezone, metric, from_, to), granularity)
+    raw = load_series(repo, settings.timezone, metric, from_, to)
     limit = max_points or settings.max_points_response
-    return _response(str(s.name), granularity, s, s, limit)
+    return _response(repo, raw, granularity, limit, deltas=False)
 
 
 @router.get("/deltas")
@@ -76,7 +84,8 @@ def get_deltas(
     granularity: Granularity = "10s",
     max_points: MaxPoints = None,
 ) -> SeriesResponse:
-    """Igual que /series, pero cada valor es la variación respecto al punto anterior."""
-    s = resample_series(load_series(repo, settings.timezone, metric, from_, to), granularity)
+    """Igual que /series, pero cada valor es la variación respecto al punto anterior
+    (tras un hueco, la variación abarca todo el hueco: revisa `gaps`)."""
+    raw = load_series(repo, settings.timezone, metric, from_, to)
     limit = max_points or settings.max_points_response
-    return _response(str(s.name), granularity, s, s.diff().dropna(), limit)
+    return _response(repo, raw, granularity, limit, deltas=True)

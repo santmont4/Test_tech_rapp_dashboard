@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.common import Point
+from app.schemas.common import Gap, Point
 
 
 class HealthResponse(BaseModel):
@@ -19,6 +19,7 @@ class MetricInfo(BaseModel):
     end: datetime
     n_points: int
     step_seconds: int
+    n_gaps: int
 
 
 class MetricsResponse(BaseModel):
@@ -38,3 +39,4 @@ class SeriesResponse(BaseModel):
     n_returned: int
     downsampled: bool
     points: list[Point]
+    gaps: list[Gap]  # huecos dentro del rango pedido; los puntos no traen nulls
