@@ -6,7 +6,7 @@ del CSV, analítica, algoritmos y API REST. El frontend y el chat vienen en fase
 
 ## Correr el backend
 
-Requiere Python 3.12 o superior.
+Requiere Python 3.12 o superior (el despliegue usa 3.12).
 
 ```bash
 cd backend
@@ -27,6 +27,19 @@ curl -X POST "http://localhost:8000/api/v1/analysis/anomalies" \
   -H "Content-Type: application/json" -d '{"sensitivity":3.5}'
 ```
 
+## Datos
+
+La API sirve `data/availability.parquet`: la consolidación de ~200 CSV exportados del monitor
+(11 días, 67.141 puntos cada 10 s). Para regenerarlo, pon los CSV en `data/raw/` (no se
+versionan) y corre desde la raíz del repo:
+
+```bash
+python backend/scripts/build_dataset.py --input data/raw --output data/availability.parquet
+```
+
+El resumen del proceso (archivos, duplicados, conflictos y huecos) queda en
+`data/availability.manifest.json`.
+
 ## Tests y lint
 
 ```bash
@@ -41,9 +54,10 @@ pytest -q --cov=app
 backend/app/
   routers/       endpoints HTTP (/health, /api/v1/...)
   services/      lógica pura: ingestión, series, analítica, algoritmos
-  repositories/  acceso a datos (hoy CSV en memoria)
+  repositories/  acceso a datos (hoy Parquet en memoria)
   schemas/       modelos Pydantic de entrada/salida
-data/            CSV original (no se modifica)
+data/            dataset consolidado (Parquet) y su manifiesto
+backend/scripts/ ETL offline de los CSV crudos
 docs/            decisiones de diseño
 frontend/        (Fase 4)
 ```

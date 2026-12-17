@@ -5,6 +5,9 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
+from app.schemas.common import Gap, to_datetime
+from app.services.ingestion import infer_step_seconds
+
 Granularity = Literal["10s", "1min", "5min", "10min"]
 Aggregation = Literal["last", "mean", "min", "max"]
 
@@ -53,3 +56,20 @@ def downsample(s: pd.Series, max_points: int) -> pd.Series:
         return s
     x = s.index.asi8.astype("float64")  # el tiempo como número, para medir áreas
     return s.iloc[lttb(x, s.to_numpy(dtype="float64"), max_points)]
+
+
+def detect_gaps(s: pd.Series, step_seconds: int | None = None) -> list[Gap]:
+    """Huecos: saltos entre puntos consecutivos mayores que 1,5 × el paso típico.
+    El margen de 0,5 pasos tolera pequeñas desviaciones del reloj del monitor."""
+    if len(s) < 2:
+        return []
+    step = step_seconds or infer_step_seconds(s)
+    diffs = s.index.to_series().diff().dt.total_seconds().to_numpy()
+    return [
+        Gap(
+            start=to_datetime(s.index[i - 1]),
+            end=to_datetime(s.index[i]),
+            duration_seconds=float(diffs[i]),
+        )
+        for i in np.flatnonzero(diffs > 1.5 * step)
+    ]

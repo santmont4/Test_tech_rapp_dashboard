@@ -1,16 +1,15 @@
 import pandas as pd
 import pytest
 
-from app.config import DEFAULT_DATA_PATH
 from app.errors import MetricNotFoundError
 from app.repositories.csv_repository import CsvRepository
 from app.services.ingestion import DataValidationError
-from tests.conftest import FIXTURES, METRIC, TZ
+from tests.conftest import FIXTURES, METRIC, REFERENCE_CSV, TZ
 
 
 @pytest.fixture(scope="module")
 def repo() -> CsvRepository:
-    return CsvRepository(DEFAULT_DATA_PATH, TZ)
+    return CsvRepository(REFERENCE_CSV, TZ)
 
 
 def test_list_metrics_and_bounds(repo: CsvRepository) -> None:

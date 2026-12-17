@@ -2,7 +2,7 @@ import math
 from datetime import datetime
 
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel
 
 
 def to_datetime(ts: pd.Timestamp | datetime) -> datetime:
@@ -29,10 +29,9 @@ class Point(BaseModel):
     v: float
 
 
-class TimeRange(BaseModel):
-    """Rango tal como lo recibe/expone la API: campos 'from' y 'to'."""
+class Gap(BaseModel):
+    """Hueco: tramo sin datos entre dos puntos consecutivos. No se rellena ni se interpola."""
 
-    model_config = ConfigDict(populate_by_name=True)
-
-    from_: datetime | None = Field(default=None, alias="from")
-    to: datetime | None = None
+    start: datetime  # último punto antes del hueco
+    end: datetime  # primer punto después del hueco
+    duration_seconds: float

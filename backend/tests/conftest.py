@@ -4,10 +4,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from app.config import DEFAULT_DATA_PATH
-
 TZ = "America/Bogota"
 FIXTURES = Path(__file__).parent / "fixtures"
+# Ventana original de 1 h (363 puntos): los valores de referencia de la prueba salen de aquí.
+REFERENCE_CSV = FIXTURES / "AVAILABILITY-data_-_2026-02-11T155953_683.csv"
 METRIC = "synthetic_monitoring_visible_stores"
 
 
@@ -21,4 +21,4 @@ def make_series(values: list[float] | np.ndarray, step_s: int = 10, name: str = 
 def real_series() -> pd.Series:
     from app.repositories.csv_repository import CsvRepository
 
-    return CsvRepository(DEFAULT_DATA_PATH, TZ).get_series(METRIC, None, None)
+    return CsvRepository(REFERENCE_CSV, TZ).get_series(METRIC, None, None)

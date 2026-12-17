@@ -93,17 +93,22 @@ class TestChangepoints:
     def test_ramp_then_plateau_detects_deceleration(self) -> None:
         values = np.concatenate([np.arange(150) * 100.0, np.full(50, 14900.0)]) + noise(200)
         s = make_series(values)
-        first = detect_changepoints(s).changepoints[0]
-        assert first.direction == "deceleration"
-        lag = (first.timestamp - s.index[150]) / pd.Timedelta("10s")
+        (only,) = detect_changepoints(s).changepoints  # un solo aviso por episodio
+        assert only.direction == "deceleration"
+        lag = (only.timestamp - s.index[150]) / pd.Timedelta("10s")
         assert 0 <= lag <= 5  # se detecta pocos puntos después del inicio de la meseta
 
     def test_plateau_then_ramp_detects_acceleration(self) -> None:
         values = np.concatenate([np.full(150, 0.0), np.arange(50) * 100.0]) + noise(200)
         s = make_series(values)
-        first = detect_changepoints(s).changepoints[0]
-        assert first.direction == "acceleration"
-        assert 0 <= (first.timestamp - s.index[150]) / pd.Timedelta("10s") <= 5
+        (only,) = detect_changepoints(s).changepoints
+        assert only.direction == "acceleration"
+        assert 0 <= (only.timestamp - s.index[150]) / pd.Timedelta("10s") <= 5
+
+    def test_directions_alternate_on_real_window(self, real_series: pd.Series) -> None:
+        directions = [c.direction for c in detect_changepoints(real_series).changepoints]
+        assert directions[0] == "acceleration" and len(directions) == 8
+        assert all(a != b for a, b in zip(directions, directions[1:], strict=False))
 
     def test_pure_noise_has_few_alarms(self) -> None:
         r = detect_changepoints(make_series(1000 + noise(300)))

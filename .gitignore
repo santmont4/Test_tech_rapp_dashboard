@@ -27,3 +27,6 @@ frontend/dist/
 .idea/
 .DS_Store
 Thumbs.db
+
+# CSV crudos del monitor: entrada del ETL, no se versionan (sí el Parquet y su manifiesto).
+data/raw/

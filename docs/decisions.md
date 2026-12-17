@@ -12,10 +12,10 @@ Decisiones que el documento de la prueba no fijaba, o que conviene poder explica
 
 ## Tomadas en esta sesión
 
-1. **Ubicación y nombre del CSV.** El repo llegó vacío. Copié
-   `AVAILABILITY-data - 2026-02-11T155953.683.csv` (de la carpeta local de la prueba) a
-   `data/AVAILABILITY-data_-_2026-02-11T155953_683.csv`, sin modificar su contenido.
-   `.gitattributes` marca `*.csv -text` para que git no cambie sus finales de línea.
+1. **Ventana de referencia.** El CSV original de 1 h (`AVAILABILITY-data - 2026-02-11T155953.683.csv`)
+   vive en `backend/tests/fixtures/AVAILABILITY-data_-_2026-02-11T155953_683.csv`, sin modificar,
+   y alimenta los tests con valores de referencia. `.gitattributes` marca `*.csv -text` para que
+   git no cambie sus finales de línea.
 2. **"Sin columnas de tiempo" se valida en `load_wide_csv`, no en `validate_long`.** El
    DataFrame largo ya no sabe qué encabezados tenía el CSV; el error se lanza donde se conoce.
    `validate_long` cubre vacío, duplicados y negativos.
@@ -40,12 +40,45 @@ Decisiones que el documento de la prueba no fijaba, o que conviene poder explica
     `net_change` es la suma de sus variaciones.
 12. **CUSUM**: el z robusto usa la misma escala que las anomalías (`0,6745·(x−mediana)/MAD`),
     con la misma caída a desviación estándar. El timestamp es el del aviso, no el del cambio real.
+    **Un aviso por episodio** (decidido por Tago): tras cada alarma se reinicia el acumulador,
+    pero solo se emite un aviso si la dirección cambió respecto al último (aceleración ↔
+    desaceleración). Antes avisaba cada `min_gap_points` puntos mientras durara el régimen
+    (19 avisos en la ventana de referencia; ahora 8, alternados). Limitación: dos episodios de
+    la misma dirección separados por un tramo normal se reportan como uno.
 13. **Tendencia**: la banda es ±1,96 × desviación estándar de los residuos (`ddof=2`); no
     incluye la incertidumbre de la propia recta. Con menos de 3 puntos → 404 con mensaje claro.
 14. **`std` del resumen** con un solo punto → `null`. Todo porcentaje con denominador 0 → `null`.
 15. **Errores no controlados** → 500 `INTERNAL_ERROR` con la misma forma JSON.
-16. **Python local 3.13**: la máquina de desarrollo no tiene 3.12; el proyecto exige `>=3.12` y
-    el CI corre en 3.12.
+16. **Python**: local 3.13 (la máquina no tiene 3.12); el despliegue declara 3.12
+    (`backend/.python-version`) y el CI prueba 3.12 y 3.13.
 17. **Tests del repositorio** en `tests/test_repository.py` (archivo extra a la estructura pedida).
 18. **Helpers de routers** (`get_repository`, rango, métrica) en `app/routers/deps.py` (archivo
     extra), para no repetir la lógica en cada endpoint.
+
+## Dataset completo (sesión 2, `feat/dataset-etl`)
+
+19. **Fuente**: todos los CSV de `ZIP_DISP_TIEND` (201 archivos; 197 contenidos distintos). La
+    carpeta "zip de disponibilidad de tiendas" ya no existía al comparar, así que no hubo nada
+    que contrastar; el CSV de referencia es idéntico byte a byte al de `ZIP_DISP_TIEND`.
+20. **ETL offline** (`backend/scripts/build_dataset.py` → `app/services/dataset.py`): la lógica
+    vive en `services/` para poder testearla; el script solo maneja argumentos y escritura.
+    La API carga **solo** `data/availability.parquet`; los CSV crudos van en `data/raw/` (ignorado).
+21. **Validación por archivo y por consolidado**: cada CSV pasa `load_wide_csv` + `validate_long`
+    por separado (uno inválido se omite con su motivo en el manifiesto); luego se deduplica y el
+    consolidado vuelve a pasar `validate_long` (la regla "sin duplicados" se aplica ahí).
+22. **Deduplicación**: duplicado exacto (misma métrica, fecha y valor) se descarta; si el valor
+    difiere gana el archivo que va último en orden de nombre (orden lexicográfico de la ruta
+    relativa, p. ej. `(10)` antes que `(2)`). En los datos reales hay 0 conflictos, así que la
+    regla no afecta el resultado.
+23. **Huecos**: diferencia entre puntos consecutivos > 1,5 × paso típico (mediana). No se
+    rellenan ni interpolan. `/series` los calcula sobre los datos crudos del rango pedido con el
+    paso de toda la métrica (un rango corto no basta para estimarlo). Un hueco que empieza antes
+    del rango pedido no se reporta.
+24. **Manifiesto determinista**: sin fecha de generación, para que regenerarlo sin cambios en
+    los datos no produzca diffs.
+25. **Selección del repositorio por extensión** de `DATA_PATH` (`build_repository`): `.parquet`
+    → `ParquetRepository`, otro → `CsvRepository`. Ambos heredan de `InMemoryRepository`.
+26. **Versiones**: pins exactos (`==`) en `pyproject.toml`; `backend/requirements.lock` con las
+    transitivas de ejecución resueltas por `uv pip compile` para Linux x86_64 + Python 3.12 (el
+    destino de Railway). No incluye el extra `dev`.
+27. **Eliminado** `TimeRange` de `schemas/common.py`: no lo usaba nadie.

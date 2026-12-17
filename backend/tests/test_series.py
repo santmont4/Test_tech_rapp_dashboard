@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from app.services.series import downsample, lttb, resample_series
+from app.services.series import detect_gaps, downsample, lttb, resample_series
 from tests.conftest import make_series
 
 
@@ -78,3 +78,20 @@ class TestResample:
         s.index = s.index[:1].append(s.index[:1] + pd.Timedelta("10min"))
         out = resample_series(s, "1min")
         assert out.tolist() == [1, 2]
+
+
+class TestDetectGaps:
+    def test_reports_jumps_bigger_than_1_5_steps(self) -> None:
+        s = make_series(range(6))
+        s = s.drop(s.index[[2, 3]])  # faltan 2 puntos => salto de 30 s
+        (gap,) = detect_gaps(s)
+        assert gap.start == s.index[1] and gap.end == s.index[2]
+        assert gap.duration_seconds == 30
+
+    def test_small_jitter_is_not_a_gap(self) -> None:
+        s = make_series(range(3))
+        s.index = s.index[:2].append(s.index[2:] + pd.Timedelta("4s"))  # 14 s < 15 s
+        assert detect_gaps(s, step_seconds=10) == []
+
+    def test_short_series(self) -> None:
+        assert detect_gaps(make_series([1])) == []

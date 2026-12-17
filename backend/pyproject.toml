@@ -7,17 +7,20 @@ name = "rappi-availability-backend"
 version = "0.1.0"
 description = "API de disponibilidad histórica de tiendas (prueba técnica Rappi)"
 requires-python = ">=3.12"
+# Versiones exactas: el despliegue debe ser reproducible. backend/requirements.lock fija además
+# las dependencias transitivas para Linux + Python 3.12 (ver docs/decisions.md).
 dependencies = [
-    "fastapi",
-    "uvicorn[standard]",
-    "pandas",
-    "numpy",
-    "pydantic>=2",
-    "pydantic-settings",
+    "fastapi==0.168.1",
+    "uvicorn[standard]==0.58.0",
+    "pandas==3.1.2",
+    "numpy==2.5.5",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+    "pyarrow==26.0.1",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-cov", "httpx", "ruff"]
+dev = ["pytest==9.2.0", "pytest-cov==7.1.0", "httpx==0.29.0", "ruff==0.17.7"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
