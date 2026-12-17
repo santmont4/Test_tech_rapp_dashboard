@@ -1,0 +1,2 @@
+# Los CSV de datos se guardan byte a byte, sin convertir finales de línea.
+*.csv -text
