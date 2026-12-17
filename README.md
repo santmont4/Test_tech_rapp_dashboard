@@ -1,0 +1,51 @@
+# Disponibilidad de tiendas: dashboard y chatbot
+
+Prueba técnica para Rappi: visualización de la disponibilidad histórica de tiendas y un chatbot
+que responde preguntas sobre esos datos. Hoy está listo el **backend** (FastAPI): ingestión
+del CSV, analítica, algoritmos y API REST. El frontend y el chat vienen en fases siguientes.
+
+## Correr el backend
+
+Requiere Python 3.12 o superior.
+
+```bash
+cd backend
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+uvicorn app.main:app --reload
+```
+
+- Documentación interactiva: http://localhost:8000/docs
+- Configuración opcional: copia `backend/.env.example` a `backend/.env`.
+
+```bash
+curl "http://localhost:8000/health"
+curl "http://localhost:8000/api/v1/summary"
+curl "http://localhost:8000/api/v1/series?granularity=1min"
+curl -X POST "http://localhost:8000/api/v1/analysis/anomalies" \
+  -H "Content-Type: application/json" -d '{"sensitivity":3.5}'
+```
+
+## Tests y lint
+
+```bash
+cd backend
+ruff check . && ruff format --check .
+pytest -q --cov=app
+```
+
+## Estructura
+
+```
+backend/app/
+  routers/       endpoints HTTP (/health, /api/v1/...)
+  services/      lógica pura: ingestión, series, analítica, algoritmos
+  repositories/  acceso a datos (hoy CSV en memoria)
+  schemas/       modelos Pydantic de entrada/salida
+data/            CSV original (no se modifica)
+docs/            decisiones de diseño
+frontend/        (Fase 4)
+```
+
+Contexto completo para desarrollo en `CLAUDE.md`; decisiones en `docs/decisions.md`.
